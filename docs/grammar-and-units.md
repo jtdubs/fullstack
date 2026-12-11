@@ -1,0 +1,47 @@
+# Grammar & Unit System
+
+## 3-Type Stack Model
+
+Every stack entry is one of three types:
+- **`Scalar(Decimal)`** — a dimensionless number (`3`, `42.5`).
+- **`Quantity(Decimal, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
+- **`Unit(UnitExpr)`** — a pure unit value (`km`, `km/hr`, `m^2`).
+
+## Core Rules
+
+1. **Bare unit tokens always push a `Unit`.**
+2. **Unit attachment uses `*` or `/`:**
+   - `3 km *` → `3 km`
+   - `3 km hr / *` → `3 km/hr`
+   - `3 s /` → `3 1/s`
+   - `100 ft 2 ^ *` → `100 ft^2`
+3. **Glued quantity literals** (`3ft`, `5.5m`, `-20degC`) are lexed directly as `Quantity` tokens
+   for fast everyday entry.
+4. **Postfix conversion (`to`)**: pops a target `Unit` and a `Quantity`, verifying dimensional
+   compatibility and converting the value.
+5. **Stripping (`scalar`)**: converts a `Quantity` to a bare `Scalar` with the same numeric value.
+6. **Canonicalization (`simplify` / `si`)**:
+   - `simplify` collapses compound units into a canonical named SI unit (e.g. `kg*m/s^2` → `N`,
+     `V*A` → `W`, `1/s` → `Hz`) with an appropriate SI prefix.
+   - `si` converts a `Quantity` to raw SI base units (`m`, `kg`, `s`, `A`, `K`, `mol`, `cd`, `B`,
+     `rad`).
+
+## Dimension Vector
+
+Dimensions are represented as a fixed 9-element array of `i8` exponents:
+`[Length, Mass, Time, Current, Temperature, Amount, Luminosity, Data, Angle]`.
+
+- Multiplication adds dimension vectors; division subtracts them; integer exponentiation scales
+  them.
+- Addition and subtraction require equal dimension vectors, converting the right-hand operand to the
+  left-hand operand's unit.
+- Pure affine temperatures (`degC`, `degF`, `K`) apply offset conversions during `to`, while derived
+  temperature units behave linearly.
+
+## Commands
+
+- **Arithmetic**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `neg`, `inv`, `sqrt`, `abs`, `sin`, `cos`,
+  `tan`, `asin`, `acos`, `atan`, `ln`, `log10`, `log2`, `exp`, `floor`, `ceil`, `round`
+- **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
+- **Units**: `to`, `scalar`, `simplify`, `si`
+- **Constants**: `pi`, `e`, `c`, `g0`, `Na`, `k_B`

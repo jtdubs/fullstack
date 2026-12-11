@@ -1,0 +1,27 @@
+# Architecture
+
+## Crate Boundaries
+
+`fullstack` is split into two crates:
+
+1. **`fullstack-core`** — 100% pure Rust library with zero GUI or IO dependencies.
+   - `lexer`: tokenizes whitespace-separated commands, numbers, scientific notation, and glued
+     quantity literals (`3ft`, `5.5m`).
+   - `units`: dimensional analysis engine with a fixed 9-element dimension vector, programmatic SI
+     and IEC binary prefixes, compound unit arithmetic, affine temperature conversions, and
+     canonicalization (`simplify`, `si`).
+   - `engine`: `Calculator` state machine owning the `Vec<Value>` stack, undo/redo stacks, and
+     atomic multi-token line evaluation.
+2. **`fullstack-gtk`** — Thin GTK4 native Wayland application.
+   - Owns the window, bottom-aligned scrollable stack view, always-focused single-line `Entry`,
+     inline error banner, command history navigation, and clipboard integration.
+   - Never implements math or unit logic directly.
+
+## Atomic Line Evaluation & Undo
+
+Evaluating a line of tokens snapshots the current stack before execution:
+- If all tokens succeed, the previous stack is pushed onto the undo history (and redo history is
+  cleared).
+- If any token fails (stack underflow, unknown token, dimension mismatch, division by zero), the
+  stack is restored untouched and a structured `CalcError` is returned so the UI can display it
+  inline while keeping the user's input editable.

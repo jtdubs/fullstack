@@ -1,0 +1,63 @@
+window {
+    font-family: monospace;
+}
+
+.stack-container {
+    padding: 8px 12px 4px 12px;
+}
+
+.stack-row {
+    padding: 3px 6px;
+    border-radius: 4px;
+}
+
+.stack-row:hover {
+    background-color: alpha(currentColor, 0.06);
+}
+
+.tos-row {
+    background-color: alpha(currentColor, 0.05);
+}
+
+.stack-index {
+    opacity: 0.45;
+    font-size: 0.9em;
+    min-width: 32px;
+}
+
+.stack-number {
+    font-size: 1.15em;
+}
+
+.tos-row .stack-number {
+    font-weight: 700;
+}
+
+.stack-unit {
+    font-size: 1.05em;
+    opacity: 0.72;
+    margin-left: 6px;
+}
+
+.stack-pure-unit {
+    font-size: 1.1em;
+    font-style: italic;
+    opacity: 0.85;
+}
+
+.error-bar {
+    color: @error_color;
+    background-color: alpha(@error_color, 0.10);
+    padding: 5px 12px;
+    font-size: 0.9em;
+}
+
+.input-box {
+    padding: 8px 10px 10px 10px;
+    border-top: 1px solid alpha(currentColor, 0.12);
+}
+
+.command-entry {
+    font-family: monospace;
+    font-size: 1.1em;
+}

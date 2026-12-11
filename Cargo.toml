@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/fullstack-core",
+    "crates/fullstack-gtk",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT-0"
+rust-version = "1.85"
+authors = ["jtdubs <jtdubs@gmail.com>"]
+
+[workspace.dependencies]
+fullstack-core = { path = "crates/fullstack-core" }
+gtk4 = "0.9"
+proptest = "1"
+rust_decimal = { version = "1", features = ["maths"] }
+thiserror = "2"

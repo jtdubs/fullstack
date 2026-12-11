@@ -1,0 +1,372 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use fullstack_core::{Calculator, Value};
+use gtk4::gdk::{self, Key, ModifierType};
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
+    GestureClick, Label, Orientation, PolicyType, ScrolledWindow,
+};
+
+const APP_ID: &str = "io.github.jtdubs.fullstack";
+
+struct AppState {
+    calc: Calculator,
+    history: Vec<String>,
+    history_idx: Option<usize>,
+    draft: String,
+}
+
+impl AppState {
+    fn new() -> Self {
+        Self {
+            calc: Calculator::new(),
+            history: Vec::new(),
+            history_idx: None,
+            draft: String::new(),
+        }
+    }
+
+    fn record_history(&mut self, line: &str) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.history.last().map(String::as_str) != Some(trimmed) {
+            self.history.push(trimmed.to_string());
+        }
+        self.history_idx = None;
+        self.draft.clear();
+    }
+
+    fn history_up(&mut self, current_text: &str) -> Option<String> {
+        if self.history.is_empty() {
+            return None;
+        }
+        let next_idx = match self.history_idx {
+            None => {
+                self.draft = current_text.to_string();
+                self.history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.history_idx = Some(next_idx);
+        Some(self.history[next_idx].clone())
+    }
+
+    fn history_down(&mut self) -> Option<String> {
+        let idx = self.history_idx?;
+        if idx + 1 < self.history.len() {
+            let next_idx = idx + 1;
+            self.history_idx = Some(next_idx);
+            Some(self.history[next_idx].clone())
+        } else {
+            self.history_idx = None;
+            Some(self.draft.clone())
+        }
+    }
+}
+
+fn main() -> glib::ExitCode {
+    let app = Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| load_css());
+    app.connect_activate(build_ui);
+    app.run()
+}
+
+fn load_css() {
+    let provider = CssProvider::new();
+    provider.load_from_data(include_str!("style.css"));
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+fn build_ui(app: &Application) {
+    let state = Rc::new(RefCell::new(AppState::new()));
+
+    let root = GtkBox::new(Orientation::Vertical, 0);
+
+    // Bottom-aligned scrollable stack view.
+    let stack_box = GtkBox::new(Orientation::Vertical, 2);
+    stack_box.add_css_class("stack-container");
+    stack_box.set_valign(Align::End);
+    stack_box.set_vexpand(true);
+
+    let scrolled = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Automatic)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .vexpand(true)
+        .child(&stack_box)
+        .build();
+
+    // Inline error banner (hidden when idle).
+    let error_label = Label::new(None);
+    error_label.add_css_class("error-bar");
+    error_label.set_halign(Align::Fill);
+    error_label.set_xalign(0.0);
+    error_label.set_wrap(true);
+    error_label.set_visible(false);
+
+    // Single-line command input.
+    let entry = Entry::builder()
+        .hexpand(true)
+        .placeholder_text("5 3 + 2 *   |   3 mi hr / * km hr / to")
+        .build();
+    entry.add_css_class("command-entry");
+
+    let input_box = GtkBox::new(Orientation::Horizontal, 0);
+    input_box.add_css_class("input-box");
+    input_box.append(&entry);
+
+    root.append(&scrolled);
+    root.append(&error_label);
+    root.append(&input_box);
+
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("fullstack")
+        .default_width(420)
+        .default_height(380)
+        .child(&root)
+        .build();
+
+    // Clear error as soon as the user types.
+    {
+        let error_label = error_label.clone();
+        entry.connect_changed(move |_| {
+            if error_label.is_visible() {
+                error_label.set_visible(false);
+            }
+        });
+    }
+
+    // Evaluate line on Enter (bare Enter duplicates top-of-stack).
+    {
+        let state = Rc::clone(&state);
+        let stack_box = stack_box.clone();
+        let scrolled = scrolled.clone();
+        let error_label = error_label.clone();
+        entry.connect_activate(move |entry| {
+            let text = entry.text().to_string();
+            let result = {
+                let mut st = state.borrow_mut();
+                let res = st.calc.eval_line(&text);
+                if res.is_ok() {
+                    st.record_history(&text);
+                }
+                res
+            };
+
+            match result {
+                Ok(()) => {
+                    entry.set_text("");
+                    error_label.set_visible(false);
+                    refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                }
+                Err(err) => {
+                    error_label.set_text(&err.to_string());
+                    error_label.set_visible(true);
+                }
+            }
+        });
+    }
+
+    // Keyboard shortcuts on the Entry (history, undo/redo, copy TOS, clear, escape).
+    {
+        let key_controller = EventControllerKey::new();
+        let state = Rc::clone(&state);
+        let stack_box = stack_box.clone();
+        let scrolled = scrolled.clone();
+        let error_label = error_label.clone();
+        let entry_ref = entry.clone();
+
+        key_controller.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(ModifierType::CONTROL_MASK);
+            let shift = mods.contains(ModifierType::SHIFT_MASK);
+
+            match key {
+                Key::Up if !ctrl => {
+                    let current = entry_ref.text().to_string();
+                    if let Some(prev) = state.borrow_mut().history_up(&current) {
+                        entry_ref.set_text(&prev);
+                        entry_ref.set_position(-1);
+                    }
+                    glib::Propagation::Stop
+                }
+                Key::Down if !ctrl => {
+                    if let Some(next) = state.borrow_mut().history_down() {
+                        entry_ref.set_text(&next);
+                        entry_ref.set_position(-1);
+                    }
+                    glib::Propagation::Stop
+                }
+                Key::Escape => {
+                    if !entry_ref.text().is_empty() || error_label.is_visible() {
+                        entry_ref.set_text("");
+                        error_label.set_visible(false);
+                    }
+                    glib::Propagation::Stop
+                }
+                Key::z | Key::Z if ctrl && shift => {
+                    let res = state.borrow_mut().calc.redo();
+                    handle_stack_action(
+                        res,
+                        &state.borrow().calc,
+                        &stack_box,
+                        &scrolled,
+                        &error_label,
+                    );
+                    glib::Propagation::Stop
+                }
+                Key::z if ctrl => {
+                    let res = state.borrow_mut().calc.undo();
+                    handle_stack_action(
+                        res,
+                        &state.borrow().calc,
+                        &stack_box,
+                        &scrolled,
+                        &error_label,
+                    );
+                    glib::Propagation::Stop
+                }
+                Key::y if ctrl => {
+                    let res = state.borrow_mut().calc.redo();
+                    handle_stack_action(
+                        res,
+                        &state.borrow().calc,
+                        &stack_box,
+                        &scrolled,
+                        &error_label,
+                    );
+                    glib::Propagation::Stop
+                }
+                Key::l | Key::L if ctrl => {
+                    state.borrow_mut().calc.clear();
+                    error_label.set_visible(false);
+                    refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                    glib::Propagation::Stop
+                }
+                Key::c | Key::C if ctrl => {
+                    // If text is selected in the input box, let GTK copy that selection.
+                    if entry_ref.selection_bounds().is_some() {
+                        return glib::Propagation::Proceed;
+                    }
+                    if let Some(top) = state.borrow().calc.top() {
+                        copy_to_clipboard(&top.to_string());
+                    }
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        entry.add_controller(key_controller);
+    }
+
+    window.present();
+    entry.grab_focus();
+}
+
+fn handle_stack_action(
+    res: Result<(), fullstack_core::CalcError>,
+    calc: &Calculator,
+    stack_box: &GtkBox,
+    scrolled: &ScrolledWindow,
+    error_label: &Label,
+) {
+    match res {
+        Ok(()) => {
+            error_label.set_visible(false);
+            refresh_stack(calc, stack_box, scrolled);
+        }
+        Err(err) => {
+            error_label.set_text(&err.to_string());
+            error_label.set_visible(true);
+        }
+    }
+}
+
+fn refresh_stack(calc: &Calculator, stack_box: &GtkBox, scrolled: &ScrolledWindow) {
+    while let Some(child) = stack_box.first_child() {
+        stack_box.remove(&child);
+    }
+
+    let items = calc.stack();
+    let len = items.len();
+    for (idx, value) in items.iter().enumerate() {
+        let level = len - idx;
+        let row = build_stack_row(level, value, level == 1);
+        stack_box.append(&row);
+    }
+
+    // Keep top-of-stack scrolled into view at the bottom.
+    let vadj = scrolled.vadjustment();
+    glib::idle_add_local_once(move || {
+        vadj.set_value(vadj.upper() - vadj.page_size());
+    });
+}
+
+fn build_stack_row(level: usize, value: &Value, is_tos: bool) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    row.add_css_class("stack-row");
+    if is_tos {
+        row.add_css_class("tos-row");
+    }
+
+    let index_label = Label::new(Some(&format!("{level}:")));
+    index_label.add_css_class("stack-index");
+    index_label.set_xalign(1.0);
+    row.append(&index_label);
+
+    let value_box = GtkBox::new(Orientation::Horizontal, 0);
+    value_box.set_hexpand(true);
+    value_box.set_halign(Align::End);
+
+    let (num_str, unit_str) = value.format_parts();
+    match (num_str.is_empty(), unit_str) {
+        (false, None) => {
+            let num = Label::new(Some(&num_str));
+            num.add_css_class("stack-number");
+            value_box.append(&num);
+        }
+        (false, Some(u)) => {
+            let num = Label::new(Some(&num_str));
+            num.add_css_class("stack-number");
+            let unit = Label::new(Some(&u));
+            unit.add_css_class("stack-unit");
+            value_box.append(&num);
+            value_box.append(&unit);
+        }
+        (true, Some(u)) => {
+            let unit = Label::new(Some(&u));
+            unit.add_css_class("stack-pure-unit");
+            value_box.append(&unit);
+        }
+        (true, None) => {}
+    }
+
+    row.append(&value_box);
+
+    // Clicking a stack row copies its formatted value to the clipboard.
+    let copy_text = value.to_string();
+    let click = GestureClick::new();
+    click.connect_released(move |_, _, _, _| {
+        copy_to_clipboard(&copy_text);
+    });
+    row.add_controller(click);
+
+    row
+}
+
+fn copy_to_clipboard(text: &str) {
+    if let Some(display) = gdk::Display::default() {
+        display.clipboard().set_text(text);
+    }
+}

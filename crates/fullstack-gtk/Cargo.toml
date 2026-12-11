@@ -1,0 +1,15 @@
+[package]
+name = "fullstack-gtk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "fullstack"
+path = "src/main.rs"
+
+[dependencies]
+fullstack-core.workspace = true
+gtk4.workspace = true
