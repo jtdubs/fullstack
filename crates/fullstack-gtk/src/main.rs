@@ -7,7 +7,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
-    GestureClick, Label, Orientation, PolicyType, ScrolledWindow,
+    GestureClick, Label, Orientation, PolicyType, PropagationPhase, ScrolledWindow,
 };
 
 const APP_ID: &str = "io.github.jtdubs.fullstack";
@@ -182,6 +182,8 @@ fn build_ui(app: &Application) {
     // Keyboard shortcuts on the Entry (history, undo/redo, copy TOS, clear, escape).
     {
         let key_controller = EventControllerKey::new();
+        // Capture phase is required so we intercept before Entry's internal GtkText consumes keys.
+        key_controller.set_propagation_phase(PropagationPhase::Capture);
         let state = Rc::clone(&state);
         let stack_box = stack_box.clone();
         let scrolled = scrolled.clone();
@@ -190,7 +192,42 @@ fn build_ui(app: &Application) {
 
         key_controller.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(ModifierType::CONTROL_MASK);
+            let alt = mods.contains(ModifierType::ALT_MASK);
             let shift = mods.contains(ModifierType::SHIFT_MASK);
+
+            if !ctrl && !alt && entry_ref.selection_bounds().is_none() {
+                let current = entry_ref.text().to_string();
+                let at_end = entry_ref.position() as usize == current.chars().count();
+                if at_end {
+                    if let Some(op) = instant_op_for_key(&current, key) {
+                        let line = if current.is_empty() {
+                            op.to_string()
+                        } else {
+                            format!("{current} {op}")
+                        };
+                        let result = {
+                            let mut st = state.borrow_mut();
+                            let res = st.calc.eval_line(&line);
+                            if res.is_ok() {
+                                st.record_history(&line);
+                            }
+                            res
+                        };
+                        match result {
+                            Ok(()) => {
+                                entry_ref.set_text("");
+                                error_label.set_visible(false);
+                                refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                            }
+                            Err(err) => {
+                                error_label.set_text(&err.to_string());
+                                error_label.set_visible(true);
+                            }
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
 
             match key {
                 Key::Up if !ctrl => {
@@ -368,5 +405,74 @@ fn build_stack_row(level: usize, value: &Value, is_tos: bool) -> GtkBox {
 fn copy_to_clipboard(text: &str) {
     if let Some(display) = gdk::Display::default() {
         display.clipboard().set_text(text);
+    }
+}
+
+/// Returns the operator string to execute immediately for a space-gated instant key press,
+/// or `None` if the key should be inserted as normal text.
+fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
+    // Once a space has been typed, treat the line as a multi-word expression until Enter.
+    if current_text.chars().any(char::is_whitespace) {
+        return None;
+    }
+
+    let ends_with_exp = current_text.ends_with('e') || current_text.ends_with('E');
+    let is_bare_sign = current_text == "-" || current_text == "+";
+
+    match key {
+        Key::plus | Key::KP_Add => {
+            if ends_with_exp {
+                None
+            } else {
+                Some("+")
+            }
+        }
+        Key::KP_Subtract => {
+            if ends_with_exp {
+                None
+            } else {
+                Some("-")
+            }
+        }
+        Key::minus => {
+            if current_text.is_empty() || ends_with_exp || is_bare_sign {
+                None
+            } else {
+                Some("-")
+            }
+        }
+        Key::asterisk | Key::KP_Multiply => Some("*"),
+        Key::slash | Key::KP_Divide => Some("/"),
+        Key::asciicircum => Some("^"),
+        Key::percent => Some("%"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instant_ops_fire_on_empty_or_single_token() {
+        assert_eq!(instant_op_for_key("", Key::plus), Some("+"));
+        assert_eq!(instant_op_for_key("1", Key::plus), Some("+"));
+        assert_eq!(instant_op_for_key("6in", Key::plus), Some("+"));
+        assert_eq!(instant_op_for_key("3", Key::minus), Some("-"));
+        assert_eq!(instant_op_for_key("", Key::KP_Subtract), Some("-"));
+        assert_eq!(instant_op_for_key("", Key::asterisk), Some("*"));
+        assert_eq!(instant_op_for_key("2", Key::slash), Some("/"));
+        assert_eq!(instant_op_for_key("2", Key::asciicircum), Some("^"));
+        assert_eq!(instant_op_for_key("3", Key::percent), Some("%"));
+    }
+
+    #[test]
+    fn instant_ops_respect_negative_scientific_and_multiword() {
+        assert_eq!(instant_op_for_key("", Key::minus), None);
+        assert_eq!(instant_op_for_key("-", Key::minus), None);
+        assert_eq!(instant_op_for_key("1e", Key::minus), None);
+        assert_eq!(instant_op_for_key("1E", Key::plus), None);
+        assert_eq!(instant_op_for_key("5 3", Key::plus), None);
+        assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
     }
 }

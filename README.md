@@ -19,6 +19,9 @@ first-class units.
 
 ## Keybindings
 
+- **Space-gated instant operators**: Before typing a space, `+`, `*`, `/`, `^`, `%` (and `-` after
+  a token, or Numpad `-` anytime) execute immediately without pressing Enter (`1 ↵ 1 +` → `2`).
+  Once you press Space, operators type normally as part of a multi-word line until `Enter`.
 - `Enter`: Evaluate command line (or duplicate top-of-stack if empty)
 - `Up` / `Down`: Command history
 - `Ctrl+Z` / `Ctrl+Shift+Z`: Undo / redo stack state
