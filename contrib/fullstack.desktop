@@ -2,7 +2,7 @@
 Type=Application
 Name=fullstack
 GenericName=RPN Calculator
-Comment=Lightweight keyboard-first RPN calculator with first-class units
+Comment=A minimal, command-driven RPN calculator with dimensional units
 Exec=fullstack
 Icon=io.github.jtdubs.fullstack
 Terminal=false

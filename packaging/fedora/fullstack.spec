@@ -1,7 +1,7 @@
 Name:           fullstack
 Version:        0.1.0
 Release:        1%{?dist}
-Summary:        Lightweight, keyboard-first Wayland RPN calculator with first-class units
+Summary:        A minimal, command-driven RPN calculator with dimensional units — GUI and CLI
 
 License:        MIT-0
 URL:            https://github.com/jtdubs/fullstack

@@ -1,6 +1,6 @@
 [package]
 name = "fullstack-gtk"
-description = "Lightweight, keyboard-first Wayland RPN calculator with first-class units"
+description = "A minimal, command-driven RPN calculator with dimensional units — GUI and CLI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

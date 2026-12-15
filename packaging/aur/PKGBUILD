@@ -2,7 +2,7 @@
 pkgname=fullstack
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Lightweight, keyboard-first Wayland RPN calculator with first-class units"
+pkgdesc="A minimal, command-driven RPN calculator with dimensional units — GUI and CLI"
 arch=('x86_64' 'aarch64')
 url="https://github.com/jtdubs/fullstack"
 license=('MIT-0')

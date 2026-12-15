@@ -1,5 +1,5 @@
 {
-  description = "fullstack — a lightweight, keyboard-first Wayland RPN calculator with first-class units";
+  description = "fullstack — a minimal, command-driven RPN calculator with dimensional units — GUI and CLI";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -45,7 +45,7 @@
           '';
 
           meta = with pkgs.lib; {
-            description = "Lightweight, keyboard-first Wayland RPN calculator with first-class units";
+            description = "A minimal, command-driven RPN calculator with dimensional units — GUI and CLI";
             homepage = "https://github.com/jtdubs/fullstack";
             license = licenses.mit0;
             mainProgram = "fullstack";

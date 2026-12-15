@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/fullstack.svg" alt="fullstack logo" width="128" height="128" />
   <h1>fullstack</h1>
-  <p><strong>A lightweight, keyboard-first RPN calculator for Wayland with multi-word command entry and first-class units.</strong></p>
+  <p><strong>A minimal, command-driven RPN calculator with dimensional units — GUI and CLI.</strong></p>
 
   <p>
     <a href="https://github.com/jtdubs/fullstack/actions/workflows/ci.yml"><img src="https://github.com/jtdubs/fullstack/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
