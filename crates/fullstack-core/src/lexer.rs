@@ -24,6 +24,14 @@ pub enum Command {
     Asin,
     Acos,
     Atan,
+    Atan2,
+    Hypot,
+    Fact,
+    Gcd,
+    Lcm,
+    Sinh,
+    Cosh,
+    Tanh,
     Ln,
     Log10,
     Log2,
@@ -31,6 +39,13 @@ pub enum Command {
     Floor,
     Ceil,
     Round,
+    // Bitwise
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    Shl,
+    Shr,
     // Stack
     Dup,
     Drop,
@@ -44,12 +59,23 @@ pub enum Command {
     Clear,
     Undo,
     Redo,
-    // Formatting
+    // Formatting & modes
     Norm,
     Fix,
     Sci,
     Eng,
     Sep,
+    Hex,
+    Bin,
+    Oct,
+    Dec,
+    DegMode,
+    RadMode,
+    // Variables
+    Store,
+    Load,
+    Vars,
+    Del,
     // Units
     To,
     Scalar,
@@ -69,6 +95,8 @@ pub enum Token {
     Number(Decimal),
     Quantity(Decimal, UnitExpr),
     Unit(UnitExpr),
+    Ident(String),
+    VarRecall(String),
     Command(Command),
 }
 
@@ -81,22 +109,51 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, CalcError> {
 }
 
 fn classify_word(word: &str) -> Result<Token, CalcError> {
-    // 1. Exact operators, commands, and constants.
+    // 1. Quoted identifier literal (`'x`, `'rate`, `'v_0`).
+    if let Some(name) = word.strip_prefix('\'') {
+        if is_valid_ident(name) {
+            return Ok(Token::Ident(name.to_string()));
+        }
+        return Err(CalcError::UnknownToken(word.to_string()));
+    }
+
+    // 2. Exact operators, commands, and constants.
     if let Some(cmd) = match_command(word) {
         return Ok(Token::Command(cmd));
     }
 
-    // 2. Plain numeric literal or glued quantity literal (`3ft`, `-20degC`, `1e3Hz`).
+    // 3. Base-prefixed integer literal (`0xff`, `0b1010_0101`, `0o755`).
+    if let Some(tok) = try_parse_radix_literal(word)? {
+        return Ok(tok);
+    }
+
+    // 4. Plain numeric literal or glued quantity literal (`3ft`, `-20degC`, `1e3Hz`).
     if let Some(tok) = try_parse_number_or_quantity(word) {
         return Ok(tok);
     }
 
-    // 3. Bare unit token (always pushes a `Unit`).
+    // 5. Bare unit token (always pushes a `Unit`).
     if let Some(unit) = registry::lookup(word) {
         return Ok(Token::Unit(unit));
     }
 
+    // 6. Bare variable recall (resolved against variable bindings in the engine).
+    if is_valid_ident(word) {
+        return Ok(Token::VarRecall(word.to_string()));
+    }
+
     Err(CalcError::UnknownToken(word.to_string()))
+}
+
+fn is_valid_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn match_command(word: &str) -> Option<Command> {
@@ -108,6 +165,12 @@ fn match_command(word: &str) -> Option<Command> {
         "/" => return Some(Command::Div),
         "^" | "**" => return Some(Command::Pow),
         "%" => return Some(Command::Mod),
+        "!" => return Some(Command::Fact),
+        "&" => return Some(Command::BitAnd),
+        "|" => return Some(Command::BitOr),
+        "~" => return Some(Command::BitNot),
+        "<<" => return Some(Command::Shl),
+        ">>" => return Some(Command::Shr),
         "pi" | "π" => return Some(Command::Pi),
         "e" => return Some(Command::EulerE),
         "c" => return Some(Command::SpeedOfLight),
@@ -130,6 +193,14 @@ fn match_command(word: &str) -> Option<Command> {
         "asin" => Some(Command::Asin),
         "acos" => Some(Command::Acos),
         "atan" => Some(Command::Atan),
+        "atan2" => Some(Command::Atan2),
+        "hypot" => Some(Command::Hypot),
+        "fact" => Some(Command::Fact),
+        "gcd" => Some(Command::Gcd),
+        "lcm" => Some(Command::Lcm),
+        "sinh" => Some(Command::Sinh),
+        "cosh" => Some(Command::Cosh),
+        "tanh" => Some(Command::Tanh),
         "ln" => Some(Command::Ln),
         "log10" | "log" => Some(Command::Log10),
         "log2" => Some(Command::Log2),
@@ -137,6 +208,12 @@ fn match_command(word: &str) -> Option<Command> {
         "floor" => Some(Command::Floor),
         "ceil" => Some(Command::Ceil),
         "round" => Some(Command::Round),
+        "and" => Some(Command::BitAnd),
+        "or" => Some(Command::BitOr),
+        "xor" => Some(Command::BitXor),
+        "not" => Some(Command::BitNot),
+        "shl" => Some(Command::Shl),
+        "shr" => Some(Command::Shr),
         "dup" => Some(Command::Dup),
         "drop" | "pop" => Some(Command::Drop),
         "swap" => Some(Command::Swap),
@@ -154,12 +231,57 @@ fn match_command(word: &str) -> Option<Command> {
         "sci" => Some(Command::Sci),
         "eng" => Some(Command::Eng),
         "sep" => Some(Command::Sep),
+        "hex" => Some(Command::Hex),
+        "bin" => Some(Command::Bin),
+        "oct" => Some(Command::Oct),
+        "dec" => Some(Command::Dec),
+        "deg" => Some(Command::DegMode),
+        "rad" => Some(Command::RadMode),
+        "store" | "sto" => Some(Command::Store),
+        "load" | "ld" => Some(Command::Load),
+        "vars" => Some(Command::Vars),
+        "del" => Some(Command::Del),
         "to" => Some(Command::To),
         "scalar" => Some(Command::Scalar),
         "simplify" => Some(Command::Simplify),
         "si" => Some(Command::Si),
         _ => None,
     }
+}
+
+fn try_parse_radix_literal(word: &str) -> Result<Option<Token>, CalcError> {
+    let (neg, rest) = if let Some(r) = word.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = word.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, word)
+    };
+
+    let (radix, body) = if let Some(r) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X"))
+    {
+        (16, r)
+    } else if let Some(r) = rest.strip_prefix("0b").or_else(|| rest.strip_prefix("0B")) {
+        (2, r)
+    } else if let Some(r) = rest.strip_prefix("0o").or_else(|| rest.strip_prefix("0O")) {
+        (8, r)
+    } else {
+        return Ok(None);
+    };
+
+    if body.is_empty() {
+        return Ok(None);
+    }
+
+    let cleaned: String = body.chars().filter(|&c| c != '_').collect();
+    if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_digit(radix)) {
+        return Ok(None);
+    }
+
+    let mag = i128::from_str_radix(&cleaned, radix).map_err(|_| CalcError::Overflow)?;
+    let dec = Decimal::try_from_i128_with_scale(mag, 0).map_err(|_| CalcError::Overflow)?;
+    let val = if neg { -dec } else { dec };
+    Ok(Some(Token::Number(val)))
 }
 
 fn try_parse_number_or_quantity(word: &str) -> Option<Token> {

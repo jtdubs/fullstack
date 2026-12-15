@@ -56,6 +56,12 @@ window {
     opacity: 0.85;
 }
 
+.stack-ident {
+    font-size: 1.1em;
+    font-style: italic;
+    color: @accent_color;
+}
+
 .error-bar {
     color: @error_color;
     background-color: alpha(@error_color, 0.10);

@@ -1,11 +1,12 @@
 # Grammar & Unit System
 
-## 3-Type Stack Model
+## 4-Type Stack Model
 
-Every stack entry is one of three types:
-- **`Scalar(Decimal)`** — a dimensionless number (`3`, `42.5`).
+Every stack entry is one of four types:
+- **`Scalar(Decimal)`** — a dimensionless number (`3`, `42.5`, `0xff`).
 - **`Quantity(Decimal, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
 - **`Unit(UnitExpr)`** — a pure unit value (`km`, `km/hr`, `m^2`).
+- **`Ident(String)`** — a quoted variable identifier (`'x`, `'rate`).
 
 ## Core Rules
 
@@ -40,9 +41,15 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
 
 ## Commands
 
-- **Arithmetic**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `neg`, `inv`, `sqrt`, `abs`, `sin`, `cos`,
-  `tan`, `asin`, `acos`, `atan`, `ln`, `log10`, `log2`, `exp`, `floor`, `ceil`, `round`
-- **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `sum`, `mean`/`avg`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
-- **Formatting**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle)
+- **Arithmetic & Math**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `neg`, `inv`, `sqrt`, `abs`, `sin`,
+  `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `sinh`, `cosh`, `tanh`, `!`/`fact`,
+  `gcd`, `lcm`, `ln`, `log10`, `log2`, `exp`, `floor`, `ceil`, `round`
+- **Bitwise**: `&`/`and`, `|`/`or`, `xor`, `~`/`not`, `<<`/`shl`, `>>`/`shr`
+- **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `sum`, `mean`/`avg`, `clear`,
+  `undo`, `redo` (plus empty Enter = `dup`)
+- **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle),
+  `hex`, `bin`, `oct`, `dec`, `deg`, `rad`
+- **Variables**: `'name` (push `Ident`), `store`/`sto`, `load`/`ld`, `vars`, `del` (plus bare name
+  recall when not shadowed by a command or unit)
 - **Units**: `to`, `scalar`, `simplify`, `si`
 - **Constants**: `pi`, `e`, `c`, `g0`, `Na`, `k_B`

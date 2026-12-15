@@ -1,4 +1,5 @@
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 
 /// Display notation mode for numeric values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,10 +16,21 @@ pub enum NumberFormat {
     Engineering,
 }
 
+/// Display radix for integer scalar values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NumberBase {
+    #[default]
+    Dec,
+    Hex,
+    Bin,
+    Oct,
+}
+
 /// Formatting preferences owned by `Calculator`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FormatOptions {
     pub number_format: NumberFormat,
+    pub number_base: NumberBase,
     pub thousands_sep: bool,
 }
 
@@ -26,12 +38,19 @@ impl FormatOptions {
     pub const fn raw() -> Self {
         Self {
             number_format: NumberFormat::Normal,
+            number_base: NumberBase::Dec,
             thousands_sep: false,
         }
     }
 
     pub fn status_pills(self) -> Vec<String> {
         let mut pills = Vec::new();
+        match self.number_base {
+            NumberBase::Dec => {}
+            NumberBase::Hex => pills.push("HEX".to_string()),
+            NumberBase::Bin => pills.push("BIN".to_string()),
+            NumberBase::Oct => pills.push("OCT".to_string()),
+        }
         match self.number_format {
             NumberFormat::Normal => {}
             NumberFormat::Fixed(n) => pills.push(format!("FIX {n}")),
@@ -56,6 +75,12 @@ pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
     let mut norm = d.round_sf(24).unwrap_or(d).normalize();
     if norm.is_zero() {
         norm = Decimal::ZERO;
+    }
+
+    if opts.number_base != NumberBase::Dec && norm.fract().is_zero() {
+        if let Some(n) = norm.to_i128() {
+            return format_radix(n, opts.number_base);
+        }
     }
 
     match opts.number_format {
@@ -177,6 +202,29 @@ fn insert_thousands_sep(s: &str) -> String {
     if let Some(f) = frac_part {
         out.push('.');
         out.push_str(f);
+    }
+    out
+}
+
+fn format_radix(n: i128, base: NumberBase) -> String {
+    let sign = if n < 0 { "-" } else { "" };
+    let mag = n.unsigned_abs();
+    let (prefix, digits, group) = match base {
+        NumberBase::Hex => ("0x", format!("{mag:x}"), 4),
+        NumberBase::Bin => ("0b", format!("{mag:b}"), 4),
+        NumberBase::Oct => ("0o", format!("{mag:o}"), 3),
+        NumberBase::Dec => return n.to_string(),
+    };
+
+    let len = digits.len();
+    let mut out = String::with_capacity(sign.len() + prefix.len() + len + len / group);
+    out.push_str(sign);
+    out.push_str(prefix);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx) % group == 0 {
+            out.push('_');
+        }
+        out.push(ch);
     }
     out
 }

@@ -438,27 +438,33 @@ fn build_stack_row(calc: &Calculator, level: usize, value: &Value, is_tos: bool)
     value_box.set_hexpand(true);
     value_box.set_halign(Align::End);
 
-    let (num_str, unit_str) = calc.format_value(value);
-    match (num_str.is_empty(), unit_str) {
-        (false, None) => {
-            let num = Label::new(Some(&num_str));
-            num.add_css_class("stack-number");
-            value_box.append(&num);
+    if let Value::Ident(name) = value {
+        let ident = Label::new(Some(&format!("'{name}")));
+        ident.add_css_class("stack-ident");
+        value_box.append(&ident);
+    } else {
+        let (num_str, unit_str) = calc.format_value(value);
+        match (num_str.is_empty(), unit_str) {
+            (false, None) => {
+                let num = Label::new(Some(&num_str));
+                num.add_css_class("stack-number");
+                value_box.append(&num);
+            }
+            (false, Some(u)) => {
+                let num = Label::new(Some(&num_str));
+                num.add_css_class("stack-number");
+                let unit = Label::new(Some(&u));
+                unit.add_css_class("stack-unit");
+                value_box.append(&num);
+                value_box.append(&unit);
+            }
+            (true, Some(u)) => {
+                let unit = Label::new(Some(&u));
+                unit.add_css_class("stack-pure-unit");
+                value_box.append(&unit);
+            }
+            (true, None) => {}
         }
-        (false, Some(u)) => {
-            let num = Label::new(Some(&num_str));
-            num.add_css_class("stack-number");
-            let unit = Label::new(Some(&u));
-            unit.add_css_class("stack-unit");
-            value_box.append(&num);
-            value_box.append(&unit);
-        }
-        (true, Some(u)) => {
-            let unit = Label::new(Some(&u));
-            unit.add_css_class("stack-pure-unit");
-            value_box.append(&unit);
-        }
-        (true, None) => {}
     }
 
     row.append(&value_box);

@@ -14,6 +14,9 @@ pub enum CalcError {
     #[error("unknown token: `{0}`")]
     UnknownToken(String),
 
+    #[error("undefined variable: `{0}`")]
+    UndefinedVariable(String),
+
     #[error("dimension mismatch: cannot {op} {lhs} and {rhs}")]
     DimensionMismatch {
         op: &'static str,
