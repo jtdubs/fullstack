@@ -1,10 +1,11 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use fullstack_core::{Calculator, Value};
 use gtk4::gdk::{self, Rectangle};
 use gtk4::glib;
+use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, Box as GtkBox, Button, GestureClick, Label, Orientation, Popover, Separator,
@@ -85,6 +86,13 @@ fn build_stack_row(
         let ident = Label::new(Some(&format!("'{name}")));
         ident.add_css_class("stack-ident");
         value_box.append(&ident);
+    } else if let Value::Block(body) = value {
+        let text = format!("[{body}]");
+        let blk = Label::new(Some(&text));
+        blk.add_css_class("stack-block");
+        blk.set_ellipsize(EllipsizeMode::End);
+        blk.set_tooltip_text(Some(&text));
+        value_box.append(&blk);
     } else {
         let (num_str, unit_str) = calc.format_value(value);
         match (num_str.is_empty(), unit_str) {
@@ -178,41 +186,46 @@ fn build_stack_row(
 
             menu.append(&Separator::new(Orientation::Horizontal));
 
+            let pending_action: Rc<RefCell<Option<ModeAction>>> = Rc::new(RefCell::new(None));
+
             let pick_btn = build_context_item("Pick to top");
             {
-                let cb = Rc::clone(&cb);
+                let pending = Rc::clone(&pending_action);
                 let p = pop.clone();
                 pick_btn.connect_clicked(move |_| {
+                    *pending.borrow_mut() = Some(ModeAction::EvalCommand(format!("{level} pick")));
                     p.popdown();
-                    let cb = Rc::clone(&cb);
-                    glib::idle_add_local_once(move || {
-                        cb(ModeAction::EvalCommand(format!("{level} pick")));
-                    });
                 });
             }
             menu.append(&pick_btn);
 
             if is_tos {
                 let drop_btn = build_context_item("Drop");
-                let cb = Rc::clone(&cb);
+                let pending = Rc::clone(&pending_action);
                 let p = pop.clone();
                 drop_btn.connect_clicked(move |_| {
+                    *pending.borrow_mut() = Some(ModeAction::EvalCommand("drop".to_string()));
                     p.popdown();
-                    let cb = Rc::clone(&cb);
-                    glib::idle_add_local_once(move || {
-                        cb(ModeAction::EvalCommand("drop".to_string()));
-                    });
                 });
                 menu.append(&drop_btn);
             }
 
             pop.set_child(Some(&menu));
-            pop.connect_closed(|p| {
-                let p = p.clone();
-                glib::idle_add_local_once(move || {
-                    p.unparent();
+            {
+                let cb = Rc::clone(&cb);
+                let pending = Rc::clone(&pending_action);
+                pop.connect_closed(move |p| {
+                    let p = p.clone();
+                    let action = pending.borrow_mut().take();
+                    let cb = Rc::clone(&cb);
+                    glib::idle_add_local_once(move || {
+                        p.unparent();
+                        if let Some(act) = action {
+                            cb(act);
+                        }
+                    });
                 });
-            });
+            }
             pop.popup();
         });
         row.add_controller(rclick);

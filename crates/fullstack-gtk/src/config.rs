@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+use fullstack_core::lexer::{is_reserved_name, is_valid_ident, validate_block};
 use fullstack_core::{AngleMode, FormatOptions, NumberBase, NumberFormat};
 
 use crate::kdl::{self, KdlNode};
@@ -183,6 +185,7 @@ pub struct Config {
     pub window: WindowConfig,
     pub defaults: DefaultsConfig,
     pub session: SessionConfig,
+    pub macros: BTreeMap<String, String>,
 }
 
 impl Config {
@@ -435,8 +438,42 @@ impl Config {
                 node.reject_unknown_props(&[])?;
                 self.session.persist = node.first_bool().ok_or("`persist` expects a boolean")?;
             }
+            "macro" => {
+                node.reject_unknown_props(&[])?;
+                let name = node
+                    .nth_str(0)
+                    .ok_or("`macro` expects a macro name and body string")?;
+                let body = node
+                    .nth_str(1)
+                    .ok_or("`macro` expects a macro name and body string")?;
+                self.insert_macro(name, body)?;
+            }
+            "macros" => {
+                node.reject_unknown_props(&[])?;
+                for child in &node.children {
+                    child.reject_unknown_props(&[])?;
+                    let body = child
+                        .first_str()
+                        .ok_or_else(|| format!("macro `{}` expects a body string", child.name))?;
+                    self.insert_macro(&child.name, body)?;
+                }
+            }
             other => return Err(format!("unknown config node `{other}`")),
         }
+        Ok(())
+    }
+
+    fn insert_macro(&mut self, name: &str, body: &str) -> Result<(), String> {
+        if !is_valid_ident(name) {
+            return Err(format!("invalid macro name `{name}`"));
+        }
+        if is_reserved_name(name) {
+            return Err(format!(
+                "macro name `{name}` conflicts with a built-in command or unit"
+            ));
+        }
+        let canonical = validate_block(body).map_err(|e| format!("macro `{name}`: {e}"))?;
+        self.macros.insert(name.to_string(), canonical);
         Ok(())
     }
 
@@ -641,6 +678,30 @@ mod tests {
         assert!(Config::parse_kdl(r#"font size=-5"#).is_err());
         assert!(Config::parse_kdl(r#"font size=0"#).is_err());
         assert!(Config::parse_kdl(r#"window width=420.5"#).is_err());
+        assert!(Config::parse_kdl(r#"macro "sin" "1 +""#).is_err());
+        assert!(Config::parse_kdl(r#"macro "km" "1 +""#).is_err());
+        assert!(Config::parse_kdl(r#"macro "bad" "[1 +""#).is_err());
+    }
+
+    #[test]
+    fn parses_config_macros_both_forms() {
+        let kdl = r#"
+            macro "par" "inv swap inv + inv"
+            macros {
+                c2f "degC * degF to"
+                dbl "2 *"
+            }
+        "#;
+        let cfg = Config::parse_kdl(kdl).unwrap();
+        assert_eq!(
+            cfg.macros.get("par").map(String::as_str),
+            Some("inv swap inv + inv")
+        );
+        assert_eq!(
+            cfg.macros.get("c2f").map(String::as_str),
+            Some("degC * degF to")
+        );
+        assert_eq!(cfg.macros.get("dbl").map(String::as_str), Some("2 *"));
     }
 
     #[test]

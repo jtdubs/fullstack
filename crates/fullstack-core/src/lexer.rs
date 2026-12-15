@@ -71,6 +71,7 @@ pub enum Command {
     Depth,
     Pick,
     LastX,
+    Eval,
     Sum,
     Mean,
     Min,
@@ -122,16 +123,167 @@ pub enum Token {
     Quantity(Decimal, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
+    Block(String),
     VarRecall(String),
     Command(Command),
 }
 
 pub fn tokenize(input: &str) -> Result<Vec<Token>, CalcError> {
-    let mut tokens = Vec::new();
-    for raw in input.split_whitespace() {
-        tokens.push(classify_word(raw)?);
+    Scanner::new(input).tokenize()
+}
+
+/// Validate a block body (lexing all tokens and nested blocks) and return its
+/// canonical whitespace-normalized source.
+pub fn validate_block(body: &str) -> Result<String, CalcError> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
     }
-    Ok(tokens)
+    let _ = tokenize(trimmed)?;
+    Ok(normalize_block_source(trimmed))
+}
+
+/// Returns `true` if `name` is already claimed by a built-in command, constant, or unit.
+pub fn is_reserved_name(name: &str) -> bool {
+    match_command(name).is_some() || registry::lookup(name).is_some()
+}
+
+struct Scanner<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> Scanner<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let ch = self.peek()?;
+        self.pos += ch.len_utf8();
+        Some(ch)
+    }
+
+    fn skip_whitespace(&mut self) {
+        while let Some(ch) = self.peek() {
+            if ch.is_whitespace() {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn tokenize(&mut self) -> Result<Vec<Token>, CalcError> {
+        let mut tokens = Vec::new();
+        loop {
+            self.skip_whitespace();
+            let Some(ch) = self.peek() else {
+                break;
+            };
+            match ch {
+                '[' => {
+                    let body = self.scan_block()?;
+                    let canonical = validate_block(body)?;
+                    tokens.push(Token::Block(canonical));
+                }
+                ']' => {
+                    return Err(CalcError::InvalidOperation(
+                        "unexpected `]` without matching `[`".into(),
+                    ));
+                }
+                _ => {
+                    let word = self.scan_word();
+                    tokens.push(classify_word(word)?);
+                }
+            }
+        }
+        Ok(tokens)
+    }
+
+    fn scan_block(&mut self) -> Result<&'a str, CalcError> {
+        // Consume opening '['.
+        self.bump();
+        let start = self.pos;
+        let mut depth = 1usize;
+        while let Some(ch) = self.peek() {
+            match ch {
+                '[' => {
+                    depth += 1;
+                    self.bump();
+                }
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let body = &self.src[start..self.pos];
+                        self.bump();
+                        return Ok(body);
+                    }
+                    self.bump();
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+        Err(CalcError::InvalidOperation("unclosed `[` block".into()))
+    }
+
+    fn scan_word(&mut self) -> &'a str {
+        let start = self.pos;
+        while let Some(ch) = self.peek() {
+            if ch.is_whitespace() || ch == '[' || ch == ']' {
+                break;
+            }
+            self.bump();
+        }
+        &self.src[start..self.pos]
+    }
+}
+
+/// Collapse runs of whitespace inside a block while preserving bracket grouping cleanly.
+fn normalize_block_source(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut pending_space = false;
+
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if ch == '[' {
+            if pending_space && !out.ends_with('[') {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push('[');
+            // Skip whitespace immediately after '['.
+            while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                chars.next();
+            }
+        } else if ch == ']' {
+            pending_space = false;
+            out.push(']');
+        } else {
+            if pending_space && !out.ends_with('[') {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn classify_word(word: &str) -> Result<Token, CalcError> {
@@ -171,7 +323,7 @@ fn classify_word(word: &str) -> Result<Token, CalcError> {
     Err(CalcError::UnknownToken(word.to_string()))
 }
 
-fn is_valid_ident(s: &str) -> bool {
+pub fn is_valid_ident(s: &str) -> bool {
     let mut bytes = s.bytes();
     let Some(first) = bytes.next() else {
         return false;
@@ -264,6 +416,7 @@ fn match_command(word: &str) -> Option<Command> {
         "depth" => Some(Command::Depth),
         "pick" => Some(Command::Pick),
         "lastx" | "lx" => Some(Command::LastX),
+        "eval" | "exec" => Some(Command::Eval),
         "sum" => Some(Command::Sum),
         "mean" | "avg" => Some(Command::Mean),
         "smin" | "minimum" => Some(Command::Min),

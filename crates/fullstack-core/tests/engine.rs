@@ -971,3 +971,92 @@ fn programmer_functions_and_unit_non_collision() {
     assert_eq!(eval_top(&["300s min to"]), "5 min");
     assert_eq!(eval_top(&["16bit B to"]), "2 B");
 }
+
+#[test]
+fn blocks_macros_eval_and_scoping() {
+    let mut calc = Calculator::new();
+
+    // Push a block, inspect display, execute with `eval`/`exec`.
+    calc.eval_line("[  inv   swap inv + inv ]").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "[inv swap inv + inv]");
+    calc.eval_line("'par sto").unwrap();
+    assert!(calc.stack().is_empty());
+
+    // Bare name auto-executes the stored block.
+    calc.eval_line("100 100 par").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "50");
+
+    // `lastx` reflects the top-level operand passed into `par`, not internal `inv` steps!
+    assert_eq!(calc.last_x().unwrap().to_string(), "100");
+
+    // `'par ld` pushes the block without executing it; `eval` runs it.
+    calc.eval_line("clear 60 30 'par ld").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "[inv swap inv + inv]");
+    calc.eval_line("eval").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "20");
+    assert_eq!(calc.last_x().unwrap().to_string(), "30");
+
+    // Nested blocks and no-whitespace delimiters work cleanly.
+    assert_eq!(eval_top(&["5[[2 *] eval 1 +]eval"]), "11");
+
+    // Lex-time validation catches typos immediately, while variable resolution is deferred.
+    assert!(calc.eval_line("[1 2 @@@]").is_err());
+    assert!(calc.eval_line("[1 2 +").is_err());
+    assert!(calc.eval_line("1 2 +]").is_err());
+    calc.eval_line("clear [x 2 *] 'dx sto").unwrap();
+    assert!(calc.eval_line("dx").is_err()); // `x` not yet defined
+    calc.eval_line("7 'x sto dx").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "14");
+    calc.eval_line("clear 10 'x sto dx").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "20");
+
+    // Deleting a session macro removes it.
+    calc.eval_line("'dx del").unwrap();
+    assert!(calc.eval_line("dx").is_err());
+
+    // Self-recursion hits call-depth limit cleanly and rolls back atomically.
+    calc.eval_line("clear 42 [loop] 'loop sto").unwrap();
+    assert!(matches!(
+        calc.eval_line("loop"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert_eq!(calc.top().unwrap().to_string(), "42");
+
+    // Non-recursive step-budget explosion (2^15 steps via doubling macros) is also bounded.
+    calc.eval_line("clear [1 drop] 's0 sto").unwrap();
+    for i in 1..=14 {
+        let prev = i - 1;
+        calc.eval_line(&format!("[s{prev} s{prev}] 's{i} sto"))
+            .unwrap();
+    }
+    assert!(matches!(
+        calc.eval_line("s14"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+}
+
+#[test]
+fn config_macros_fallback_and_shadowing() {
+    let mut calc = Calculator::new();
+    calc.set_config_macro("c2f", "degC * degF to").unwrap();
+    assert!(calc.set_config_macro("sin", "1 +").is_err()); // reserved command
+    assert!(calc.set_config_macro("km", "1 +").is_err()); // reserved unit
+    assert!(calc.set_config_macro("1bad", "1 +").is_err()); // invalid ident
+    assert!(calc.set_config_macro("badbody", "[1 +").is_err()); // syntax error
+
+    // Config macro runs directly and can be inspected via `load`.
+    calc.eval_line("100 c2f").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "212 degF");
+    calc.eval_line("clear 'c2f load").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "[degC * degF to]");
+
+    // Session `sto` shadows config macro; `'c2f del` restores config macro fallback.
+    calc.eval_line("clear [2 *] 'c2f sto 10 c2f").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "20");
+    calc.eval_line("clear 'c2f del 0 c2f").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "32 degF");
+
+    // Config macros are NOT exported into CalculatorState (session persistence).
+    let state = calc.export_state();
+    assert!(state.vars.is_empty());
+}

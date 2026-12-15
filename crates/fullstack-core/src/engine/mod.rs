@@ -22,13 +22,14 @@ pub enum AngleMode {
     Gradians,
 }
 
-/// One of the four stack value types in `fullstack`.
+/// One of the five stack value types in `fullstack`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Scalar(Decimal),
     Quantity(Decimal, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
+    Block(String),
 }
 
 impl Value {
@@ -48,6 +49,7 @@ impl Value {
             }
             Self::Unit(u) => (String::new(), Some(u.to_string())),
             Self::Ident(name) => (format!("'{name}"), None),
+            Self::Block(body) => (format!("[{body}]"), None),
         }
     }
 }
@@ -59,6 +61,7 @@ impl fmt::Display for Value {
             Self::Quantity(n, u) => write!(f, "{} {}", format_decimal(*n), u),
             Self::Unit(u) => write!(f, "{}", u),
             Self::Ident(name) => write!(f, "'{name}"),
+            Self::Block(body) => write!(f, "[{body}]"),
         }
     }
 }
@@ -88,6 +91,7 @@ pub struct CalculatorState {
 pub struct Calculator {
     stack: Vec<Value>,
     vars: BTreeMap<String, Value>,
+    config_macros: BTreeMap<String, String>,
     last_x: Option<Value>,
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
@@ -112,6 +116,7 @@ impl Calculator {
         Self {
             stack: state.stack,
             vars: state.vars,
+            config_macros: BTreeMap::new(),
             last_x: state.last_x,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
@@ -140,6 +145,45 @@ impl Calculator {
 
     pub fn vars(&self) -> &BTreeMap<String, Value> {
         &self.vars
+    }
+
+    pub fn config_macros(&self) -> &BTreeMap<String, String> {
+        &self.config_macros
+    }
+
+    /// Register a read-only macro loaded from configuration (fallback beneath session `vars`).
+    pub fn set_config_macro(
+        &mut self,
+        name: impl Into<String>,
+        body: &str,
+    ) -> Result<(), CalcError> {
+        let name = name.into();
+        if !lexer::is_valid_ident(&name) {
+            return Err(CalcError::InvalidOperation(format!(
+                "invalid macro name `{name}`"
+            )));
+        }
+        if lexer::is_reserved_name(&name) {
+            return Err(CalcError::InvalidOperation(format!(
+                "macro name `{name}` conflicts with a built-in command or unit"
+            )));
+        }
+        let canonical = lexer::validate_block(body)?;
+        self.config_macros.insert(name, canonical);
+        Ok(())
+    }
+
+    /// Sorted, deduplicated names of all session variables/macros and config macros.
+    pub fn all_binding_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .vars
+            .keys()
+            .chain(self.config_macros.keys())
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     pub fn last_x(&self) -> Option<&Value> {
@@ -241,9 +285,13 @@ impl Calculator {
         let mut ctx = EvalCtx {
             stack: self.stack.clone(),
             vars: self.vars.clone(),
+            config_macros: &self.config_macros,
             last_x: self.last_x.clone(),
             opts: self.format_options,
             angle_mode: self.angle_mode,
+            call_depth: 0,
+            steps: 0,
+            block_computed: false,
         };
         for tok in tokens {
             ops::apply_token(&mut ctx, tok)?;
@@ -286,10 +334,14 @@ impl Calculator {
     }
 }
 
-pub(super) struct EvalCtx {
+pub(super) struct EvalCtx<'a> {
     pub(super) stack: Vec<Value>,
     pub(super) vars: BTreeMap<String, Value>,
+    pub(super) config_macros: &'a BTreeMap<String, String>,
     pub(super) last_x: Option<Value>,
     pub(super) opts: FormatOptions,
     pub(super) angle_mode: AngleMode,
+    pub(super) call_depth: usize,
+    pub(super) steps: usize,
+    pub(super) block_computed: bool,
 }

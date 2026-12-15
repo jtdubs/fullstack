@@ -6,10 +6,19 @@ use rust_decimal::{Decimal, MathematicalOps};
 use super::{AngleMode, EvalCtx, Value};
 use crate::error::CalcError;
 use crate::format::{NumberBase, NumberFormat};
-use crate::lexer::{Command, Token};
+use crate::lexer::{self, Command, Token};
 use crate::units::{Dimension, UnitExpr, decimal_powi, registry};
 
-pub(super) fn apply_token(ctx: &mut EvalCtx, token: Token) -> Result<(), CalcError> {
+const MAX_CALL_DEPTH: usize = 32;
+const MAX_EVAL_STEPS: usize = 10_000;
+
+pub(super) fn apply_token(ctx: &mut EvalCtx<'_>, token: Token) -> Result<(), CalcError> {
+    ctx.steps += 1;
+    if ctx.steps > MAX_EVAL_STEPS {
+        return Err(CalcError::InvalidOperation(
+            "macro evaluation step limit exceeded".into(),
+        ));
+    }
     match token {
         Token::Number(n) => {
             ctx.stack.push(Value::Scalar(n));
@@ -27,17 +36,61 @@ pub(super) fn apply_token(ctx: &mut EvalCtx, token: Token) -> Result<(), CalcErr
             ctx.stack.push(Value::Ident(name));
             Ok(())
         }
-        Token::VarRecall(name) => {
-            let val = ctx
-                .vars
-                .get(&name)
-                .cloned()
-                .ok_or(CalcError::UnknownToken(name))?;
-            ctx.stack.push(val);
+        Token::Block(body) => {
+            ctx.stack.push(Value::Block(body));
             Ok(())
+        }
+        Token::VarRecall(name) => {
+            if let Some(val) = ctx.vars.get(&name).cloned() {
+                match val {
+                    Value::Block(body) => eval_block(ctx, &body),
+                    other => {
+                        ctx.stack.push(other);
+                        Ok(())
+                    }
+                }
+            } else if let Some(body) = ctx.config_macros.get(&name).cloned() {
+                eval_block(ctx, &body)
+            } else {
+                Err(CalcError::UnknownToken(name))
+            }
         }
         Token::Command(cmd) => apply_command(ctx, cmd),
     }
+}
+
+fn eval_block(ctx: &mut EvalCtx<'_>, body: &str) -> Result<(), CalcError> {
+    if ctx.call_depth >= MAX_CALL_DEPTH {
+        return Err(CalcError::InvalidOperation(
+            "macro call depth limit exceeded".into(),
+        ));
+    }
+    let is_top_level = ctx.call_depth == 0;
+    let saved_x = if is_top_level {
+        ctx.block_computed = false;
+        ctx.stack.last().cloned()
+    } else {
+        None
+    };
+
+    let tokens = lexer::tokenize(body)?;
+    ctx.call_depth += 1;
+    let result = (|| {
+        for tok in tokens {
+            apply_token(ctx, tok)?;
+        }
+        Ok(())
+    })();
+    ctx.call_depth -= 1;
+    result?;
+
+    if is_top_level
+        && ctx.block_computed
+        && let Some(x) = saved_x
+    {
+        ctx.last_x = Some(x);
+    }
+    Ok(())
 }
 
 fn pop1(stack: &mut Vec<Value>, op: &str) -> Result<Value, CalcError> {
@@ -134,8 +187,9 @@ fn saves_last_x(cmd: &Command) -> bool {
     )
 }
 
-fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
-    let saved_x = if saves_last_x(&cmd) {
+fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
+    let tracks_last_x = saves_last_x(&cmd);
+    let saved_x = if tracks_last_x && ctx.call_depth == 0 {
         ctx.stack.last().cloned()
     } else {
         None
@@ -171,9 +225,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(-n),
                 Value::Quantity(n, u) => Value::Quantity(-n, u),
-                Value::Unit(_) | Value::Ident(_) => {
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot negate a bare unit or identifier".into(),
+                        "cannot negate a bare unit, identifier, or block".into(),
                     ));
                 }
             };
@@ -192,9 +246,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(n.abs()),
                 Value::Quantity(n, u) => Value::Quantity(n.abs(), u),
-                Value::Unit(_) | Value::Ident(_) => {
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot take abs of a bare unit or identifier".into(),
+                        "cannot take abs of a bare unit, identifier, or block".into(),
                     ));
                 }
             };
@@ -418,6 +472,19 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             })?;
             stack.push(last);
         }
+        Command::Eval => {
+            let v = pop1(stack, "eval")?;
+            let body = match v {
+                Value::Block(body) => body,
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`eval` expects a block (e.g. `[2 *]`) on top of the stack".into(),
+                    ));
+                }
+            };
+            eval_block(ctx, &body)?;
+            return Ok(());
+        }
         Command::Sum => {
             if stack.is_empty() {
                 return Err(CalcError::StackUnderflow {
@@ -428,9 +495,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             }
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
                 return Err(CalcError::InvalidOperation(
-                    "cannot sum a bare Unit or identifier".into(),
+                    "cannot sum a bare Unit, identifier, or block".into(),
                 ));
             }
             for item in items {
@@ -449,9 +516,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let count = Decimal::from(stack.len());
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
                 return Err(CalcError::InvalidOperation(
-                    "cannot compute mean of a bare Unit or identifier".into(),
+                    "cannot compute mean of a bare Unit, identifier, or block".into(),
                 ));
             }
             for item in items {
@@ -495,15 +562,15 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             }
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
                 return Err(CalcError::InvalidOperation(
-                    "cannot compute product of a bare Unit or identifier".into(),
+                    "cannot compute product of a bare Unit, identifier, or block".into(),
                 ));
             }
             for item in items {
-                if matches!(item, Value::Unit(_) | Value::Ident(_)) {
+                if matches!(item, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
                     return Err(CalcError::InvalidOperation(
-                        "cannot compute product of a bare Unit or identifier".into(),
+                        "cannot compute product of a bare Unit, identifier, or block".into(),
                     ));
                 }
                 acc = eval_mul_div(acc, item, false)?;
@@ -657,6 +724,7 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                 .vars
                 .get(&name)
                 .cloned()
+                .or_else(|| ctx.config_macros.get(&name).cloned().map(Value::Block))
                 .ok_or(CalcError::UndefinedVariable(name))?;
             stack.push(val);
         }
@@ -702,9 +770,10 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                             .into(),
                     ));
                 }
-                Value::Unit(_) | Value::Ident(_) => {
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot convert a bare unit or identifier without a numeric value".into(),
+                        "cannot convert a bare unit, identifier, or block without a numeric value"
+                            .into(),
                     ));
                 }
             };
@@ -714,9 +783,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "scalar")?;
             let out = match v {
                 Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n),
-                Value::Unit(_) | Value::Ident(_) => {
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot strip unit from a bare Unit or identifier".into(),
+                        "cannot strip unit from a bare Unit, identifier, or block".into(),
                     ));
                 }
             };
@@ -748,9 +817,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                         Value::Unit(new_unit)
                     }
                 }
-                Value::Ident(_) => {
+                Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot simplify an identifier".into(),
+                        "cannot simplify an identifier or block".into(),
                     ));
                 }
             };
@@ -766,9 +835,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                     Value::Quantity(converted, si_unit)
                 }
                 Value::Unit(u) => Value::Unit(UnitExpr::from_si_base(u.dim)),
-                Value::Ident(_) => {
+                Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot convert an identifier to SI units".into(),
+                        "cannot convert an identifier or block to SI units".into(),
                     ));
                 }
             };
@@ -815,8 +884,12 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             ));
         }
     }
-    if let Some(x) = saved_x {
-        ctx.last_x = Some(x);
+    if tracks_last_x {
+        if ctx.call_depth > 0 {
+            ctx.block_computed = true;
+        } else if let Some(x) = saved_x {
+            ctx.last_x = Some(x);
+        }
     }
     Ok(())
 }
@@ -871,11 +944,14 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
             lhs: Dimension::ZERO,
             rhs: u.dim,
         }),
-        (Value::Unit(_), _) | (_, Value::Unit(_)) | (Value::Ident(_), _) | (_, Value::Ident(_)) => {
-            Err(CalcError::InvalidOperation(format!(
-                "cannot {op} a bare Unit or identifier"
-            )))
-        }
+        (Value::Unit(_), _)
+        | (_, Value::Unit(_))
+        | (Value::Ident(_), _)
+        | (_, Value::Ident(_))
+        | (Value::Block(_), _)
+        | (_, Value::Block(_)) => Err(CalcError::InvalidOperation(format!(
+            "cannot {op} a bare Unit, identifier, or block"
+        ))),
     }
 }
 
@@ -1019,8 +1095,11 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
                 Ok(Value::Quantity(res, unit))
             }
         }
-        (Value::Ident(_), _) | (_, Value::Ident(_)) => Err(CalcError::InvalidOperation(format!(
-            "cannot {op} an identifier"
+        (Value::Ident(_), _)
+        | (_, Value::Ident(_))
+        | (Value::Block(_), _)
+        | (_, Value::Block(_)) => Err(CalcError::InvalidOperation(format!(
+            "cannot {op} an identifier or block"
         ))),
     }
 }
@@ -1084,8 +1163,8 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
                 Ok(Value::Quantity(new_val, unit))
             }
         }
-        Value::Ident(_) => Err(CalcError::InvalidOperation(
-            "cannot raise an identifier to a power".into(),
+        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+            "cannot raise an identifier or block to a power".into(),
         )),
     }
 }
@@ -1162,8 +1241,8 @@ fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
             }
             Ok(Value::Unit(new_u))
         }
-        Value::Ident(_) => Err(CalcError::InvalidOperation(
-            "cannot take sqrt of an identifier".into(),
+        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+            "cannot take sqrt of an identifier or block".into(),
         )),
     }
 }
@@ -1447,9 +1526,9 @@ fn collect_compatible_values(
                             rhs: u.dim,
                         });
                     }
-                    Value::Unit(_) | Value::Ident(_) => {
+                    Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a bare Unit or identifier"
+                            "cannot compute `{op}` of a bare Unit, identifier, or block"
                         )));
                     }
                 }
@@ -1478,18 +1557,18 @@ fn collect_compatible_values(
                             rhs: Dimension::ZERO,
                         });
                     }
-                    Value::Unit(_) | Value::Ident(_) => {
+                    Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a bare Unit or identifier"
+                            "cannot compute `{op}` of a bare Unit, identifier, or block"
                         )));
                     }
                 }
             }
             Ok((nums, Some(u0)))
         }
-        Value::Unit(_) | Value::Ident(_) => Err(CalcError::InvalidOperation(format!(
-            "cannot compute `{op}` of a bare Unit or identifier"
-        ))),
+        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+            format!("cannot compute `{op}` of a bare Unit, identifier, or block"),
+        )),
     }
 }
 
@@ -1592,9 +1671,9 @@ fn apply_rounding(
     let out = match v {
         Value::Scalar(n) => Value::Scalar(f(&n)),
         Value::Quantity(n, u) => Value::Quantity(f(&n), u),
-        Value::Unit(_) | Value::Ident(_) => {
+        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
             return Err(CalcError::InvalidOperation(format!(
-                "cannot `{op}` a bare Unit or identifier"
+                "cannot `{op}` a bare Unit, identifier, or block"
             )));
         }
     };

@@ -42,7 +42,7 @@ struct AppState {
 
 impl AppState {
     fn from_config_and_session(cfg: &Config, restored: Option<PersistedSession>) -> Self {
-        let (calc, history, last_width, last_height) = match restored {
+        let (mut calc, history, last_width, last_height) = match restored {
             Some(sess) if cfg.session.persist => (
                 Calculator::from_state(sess.calculator),
                 sess.history,
@@ -56,6 +56,9 @@ impl AppState {
                 None,
             ),
         };
+        for (name, body) in &cfg.macros {
+            let _ = calc.set_config_macro(name.clone(), body);
+        }
         Self {
             calc,
             history,
@@ -638,8 +641,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                     if at_end && !current.is_empty() {
                         let reverse = shift || key == Key::ISO_Left_Tab;
                         let st = state.borrow();
-                        let var_names: Vec<&str> =
-                            st.calc.vars().keys().map(String::as_str).collect();
+                        let var_names = st.calc.all_binding_names();
                         apply_tab_completion(
                             &entry_ref,
                             &current,
@@ -722,10 +724,18 @@ fn handle_stack_action(
 }
 
 fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
-    calc.vars()
+    let mut out: Vec<(String, String)> = calc
+        .vars()
         .iter()
         .map(|(name, val)| (name.clone(), format_value_inline(calc, val)))
-        .collect()
+        .collect();
+    for (name, body) in calc.config_macros() {
+        if !calc.vars().contains_key(name) {
+            out.push((name.clone(), format!("[{body}]")));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 #[cfg(test)]

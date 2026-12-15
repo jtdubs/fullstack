@@ -1,12 +1,14 @@
 # Grammar & Unit System
 
-## 4-Type Stack Model
+## 5-Type Stack Model
 
-Every stack entry is one of four types:
+Every stack entry is one of five types:
 - **`Scalar(Decimal)`** — a dimensionless number (`3`, `42.5`, `0xff`).
 - **`Quantity(Decimal, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
 - **`Unit(UnitExpr)`** — a pure unit value (`km`, `km/hr`, `m^2`).
 - **`Ident(String)`** — a quoted variable identifier (`'x`, `'rate`).
+- **`Block(String)`** — a quoted expression / macro (`[inv swap inv + inv]`), validated at creation
+  time, executed via `eval` or automatically when recalled by bare name after storing in a variable.
 
 ## Core Rules
 
@@ -47,12 +49,13 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
 - **Bitwise & Programmer**: `&`/`and`, `|`/`or`, `xor`, `~`/`not`, `<<`/`shl`, `>>`/`shr`,
   `u8`/`u16`/`u32`/`u64`, `i8`/`i16`/`i32`/`i64`, `popcnt`, `ctz`, `bitlen`,
   `bswap16`/`bswap32`/`bswap64`, `mask`, `pow2`
-- **Stack & Stats**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `lastx`/`lx`, `sum`,
-  `mean`/`avg`, `smin`/`minimum`, `smax`/`maximum`/`max`, `median`/`med`, `prod`, `stdev`/`sdev`,
-  `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
+- **Stack & Stats**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `lastx`/`lx`,
+  `eval`/`exec`, `sum`, `mean`/`avg`, `smin`/`minimum`, `smax`/`maximum`/`max`, `median`/`med`,
+  `prod`, `stdev`/`sdev`, `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter
+  = `dup`)
 - **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle),
   `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
-- **Variables**: `'name` (push `Ident`), `store`/`sto`, `load`/`ld`, `vars`, `del` (plus bare name
-  recall when not shadowed by a command or unit)
+- **Variables & Macros**: `'name` (push `Ident`), `[...]` (push `Block`), `store`/`sto`,
+  `load`/`ld`, `vars`, `del` (bare name pushes values or auto-executes stored/config blocks)
 - **Units**: `to`, `scalar`, `simplify`, `si`
 - **Constants**: `pi`, `e`, `c`, `g0`, `Na`, `k_B`

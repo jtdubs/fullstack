@@ -10,9 +10,9 @@ with no touchscreen button pad.
 
 Core capabilities:
 - **Multi-word line evaluation** (`5 3 + 2 *` + Enter → `16`), with atomic rollback on error.
-- **First-class units** using a pure 4-type stack model (`Scalar`, `Quantity`, `Unit`, `Ident`), `*`/`/`
-  unit attachment, optional glued literals (`3ft`), postfix `to` conversion, `scalar` stripping,
-  and `simplify` / `si` canonicalization.
+- **First-class units & macros** using a pure 5-type stack model (`Scalar`, `Quantity`, `Unit`,
+  `Ident`, `Block`), `*`/`/` unit attachment, optional glued literals (`3ft`), postfix `to`
+  conversion, `scalar` stripping, `simplify` / `si` canonicalization, and `[ ... ]` quoted blocks.
 
 ## Essential References
 
@@ -35,6 +35,21 @@ Core capabilities:
      `/` (or an explicit glued literal like `3ft`).
 4. **No currency or network dependencies.**
    - `fullstack` is strictly offline and instant-start.
+
+## GTK4 / Wayland UI Rules
+
+GTK4 `Popover`s own Wayland `xdg_popup` modal seat grabs; violating their lifecycle can orphan the
+grab and freeze all keyboard/mouse input in the window. Follow these rules in `fullstack-gtk`:
+
+- **Dispatch popover actions from `connect_closed`, not click handlers.** Store the pending action
+  on click, call `popover.popdown()`, and dispatch via `glib::idle_add_local_once` inside
+  `Popover::connect_closed` so the grab is fully released before widgets are rebuilt or hidden.
+- **Never mutate a `Popover`'s child tree (or destroy its parent) while `popover.is_visible()`.**
+  Guard dynamic popover rebuilds (e.g. `vars_list`) behind `!popover.is_visible()` and defer to
+  `connect_closed`. For transient popovers, call `popover.unparent()` in `connect_closed` before
+  rebuilding the parent container.
+- **Never set `tooltip_text` on widgets inside a `Popover`.** Tooltips create nested child
+  `xdg_popup` surfaces that can deadlock or orphan grabs when the parent popover closes.
 
 ## Engineering Style
 

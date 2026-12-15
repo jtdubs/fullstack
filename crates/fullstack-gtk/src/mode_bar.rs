@@ -1,9 +1,11 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use fullstack_core::lexer::is_reserved_name;
 use fullstack_core::{AngleMode, Calculator, NumberBase, NumberFormat, Value};
 use gtk4::glib;
+use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 use gtk4::{
     Align, ArrowType, Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, Separator,
@@ -22,6 +24,14 @@ pub enum ModeAction {
 }
 
 #[derive(Clone)]
+struct VarRowData {
+    name: String,
+    formatted: String,
+    is_macro: bool,
+    is_config: bool,
+}
+
+#[derive(Clone)]
 pub struct ModeBar {
     container: GtkBox,
     base_btn: MenuButton,
@@ -33,13 +43,15 @@ pub struct ModeBar {
     angle_items: Vec<(AngleMode, Button)>,
     vars_popover: Popover,
     vars_list: GtkBox,
+    vars_pending: Rc<RefCell<Option<ModeAction>>>,
+    vars_rows: Rc<RefCell<Vec<VarRowData>>>,
+    vars_dirty: Rc<Cell<bool>>,
     copy_toast: Label,
     toast_gen: Rc<Cell<u64>>,
     undo_btn: Button,
     redo_btn: Button,
     clear_btn: Button,
     copy_top_btn: Button,
-    on_action: Rc<dyn Fn(ModeAction)>,
 }
 
 impl ModeBar {
@@ -48,8 +60,7 @@ impl ModeBar {
         container.add_css_class("mode-bar");
 
         // --- Number Base pill + popover ---
-        let base_popover = Popover::new();
-        base_popover.add_css_class("mode-popover");
+        let (base_popover, base_pending) = make_popover(&on_action);
         let base_box = GtkBox::new(Orientation::Vertical, 2);
         let mut base_items = Vec::new();
         for (base, label, cmd) in [
@@ -59,11 +70,10 @@ impl ModeBar {
             (NumberBase::Oct, "Octal", "oct"),
         ] {
             let btn = build_menu_item(label, cmd);
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&base_pending);
             let pop = base_popover.clone();
             btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
             });
             base_box.append(&btn);
             base_items.push((base, btn));
@@ -80,8 +90,7 @@ impl ModeBar {
         base_btn.add_css_class("mode-pill");
 
         // --- Number Format pill + popover ---
-        let format_popover = Popover::new();
-        format_popover.add_css_class("mode-popover");
+        let (format_popover, format_pending) = make_popover(&on_action);
         let format_box = GtkBox::new(Orientation::Vertical, 2);
         let mut format_items = Vec::new();
         for (fmt, label, cmd) in [
@@ -93,11 +102,10 @@ impl ModeBar {
             (NumberFormat::Engineering, "Engineering", "eng"),
         ] {
             let btn = build_menu_item(label, cmd);
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&format_pending);
             let pop = format_popover.clone();
             btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
             });
             format_box.append(&btn);
             format_items.push((fmt, btn));
@@ -106,11 +114,10 @@ impl ModeBar {
         format_box.append(&Separator::new(Orientation::Horizontal));
         let sep_btn = build_menu_item("Thousands (,)", "sep");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&format_pending);
             let pop = format_popover.clone();
             sep_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::EvalCommand("sep".to_string()));
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand("sep".to_string()));
             });
         }
         format_box.append(&sep_btn);
@@ -126,8 +133,7 @@ impl ModeBar {
         format_btn.add_css_class("mode-pill");
 
         // --- Angle mode pill + popover ---
-        let angle_popover = Popover::new();
-        angle_popover.add_css_class("mode-popover");
+        let (angle_popover, angle_pending) = make_popover(&on_action);
         let angle_box = GtkBox::new(Orientation::Vertical, 2);
         let mut angle_items = Vec::new();
         for (mode, label, cmd) in [
@@ -136,11 +142,10 @@ impl ModeBar {
             (AngleMode::Gradians, "Gradians", "gradmode"),
         ] {
             let btn = build_menu_item(label, cmd);
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&angle_pending);
             let pop = angle_popover.clone();
             btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
             });
             angle_box.append(&btn);
             angle_items.push((mode, btn));
@@ -161,6 +166,25 @@ impl ModeBar {
         vars_popover.add_css_class("mode-popover");
         let vars_list = GtkBox::new(Orientation::Vertical, 2);
         vars_popover.set_child(Some(&vars_list));
+        let vars_pending: Rc<RefCell<Option<ModeAction>>> = Rc::new(RefCell::new(None));
+        let vars_rows: Rc<RefCell<Vec<VarRowData>>> = Rc::new(RefCell::new(Vec::new()));
+        let vars_dirty = Rc::new(Cell::new(false));
+        {
+            let pending = Rc::clone(&vars_pending);
+            let cb = Rc::clone(&on_action);
+            let list = vars_list.clone();
+            let pop = vars_popover.clone();
+            let rows = Rc::clone(&vars_rows);
+            let dirty = Rc::clone(&vars_dirty);
+            vars_popover.connect_closed(move |_| {
+                if let Some(action) = pending.borrow_mut().take() {
+                    dispatch_deferred(&cb, action);
+                }
+                if dirty.replace(false) {
+                    rebuild_vars_list(&list, &pop, &pending, &rows.borrow());
+                }
+            });
+        }
 
         let vars_btn = MenuButton::builder()
             .label("VARS")
@@ -181,57 +205,51 @@ impl ModeBar {
         let toast_gen = Rc::new(Cell::new(0u64));
 
         // --- Overflow menu (☰) ---
-        let menu_popover = Popover::new();
-        menu_popover.add_css_class("mode-popover");
+        let (menu_popover, menu_pending) = make_popover(&on_action);
         let menu_box = GtkBox::new(Orientation::Vertical, 2);
 
         let undo_btn = build_menu_item("Undo", "Ctrl+Z");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&menu_pending);
             let pop = menu_popover.clone();
             undo_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::Undo);
+                queue_popover_action(&pop, &pending, ModeAction::Undo);
             });
         }
 
         let redo_btn = build_menu_item("Redo", "Ctrl+Y");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&menu_pending);
             let pop = menu_popover.clone();
             redo_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::Redo);
+                queue_popover_action(&pop, &pending, ModeAction::Redo);
             });
         }
 
         let copy_top_btn = build_menu_item("Copy Top", "Ctrl+C");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&menu_pending);
             let pop = menu_popover.clone();
             copy_top_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::CopyTop);
+                queue_popover_action(&pop, &pending, ModeAction::CopyTop);
             });
         }
 
         let clear_btn = build_menu_item("Clear Stack", "Ctrl+L");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&menu_pending);
             let pop = menu_popover.clone();
             clear_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::Clear);
+                queue_popover_action(&pop, &pending, ModeAction::Clear);
             });
         }
 
         let help_menu_btn = build_menu_item("Quick Reference", "F1");
         {
-            let cb = Rc::clone(&on_action);
+            let pending = Rc::clone(&menu_pending);
             let pop = menu_popover.clone();
             help_menu_btn.connect_clicked(move |_| {
-                pop.popdown();
-                dispatch_deferred(&cb, ModeAction::OpenHelp);
+                queue_popover_action(&pop, &pending, ModeAction::OpenHelp);
             });
         }
 
@@ -272,13 +290,15 @@ impl ModeBar {
             angle_items,
             vars_popover,
             vars_list,
+            vars_pending,
+            vars_rows,
+            vars_dirty,
             copy_toast,
             toast_gen,
             undo_btn,
             redo_btn,
             clear_btn,
             copy_top_btn,
-            on_action,
         }
     }
 
@@ -331,75 +351,40 @@ impl ModeBar {
             set_css_class(btn, "mode-menu-item-active", *mode == angle_mode);
         }
 
-        // Variables popover list
+        // Variables & macros popover list: never mutate children while the popover is visible,
+        // otherwise GTK4/Wayland can orphan the popover's modal input grab.
         let vars = calc.vars();
-        while let Some(child) = self.vars_list.first_child() {
-            self.vars_list.remove(&child);
-        }
-        if vars.is_empty() {
-            let empty_box = GtkBox::new(Orientation::Vertical, 2);
-            empty_box.add_css_class("vars-empty");
-            let msg = Label::new(Some("No variables defined"));
-            msg.set_halign(Align::Start);
-            let hint = Label::new(Some("e.g. 42 'x store"));
-            hint.add_css_class("mode-menu-hint");
-            hint.set_halign(Align::Start);
-            empty_box.append(&msg);
-            empty_box.append(&hint);
-            self.vars_list.append(&empty_box);
-        }
+        let cfg_macros = calc.config_macros();
+        let mut rows = Vec::with_capacity(vars.len() + cfg_macros.len());
         for (name, val) in vars {
-            let formatted = format_value_inline(calc, val);
-            let row = GtkBox::new(Orientation::Horizontal, 4);
-            row.add_css_class("var-row");
-
-            let recall_btn = Button::builder()
-                .focus_on_click(false)
-                .hexpand(true)
-                .build();
-            recall_btn.add_css_class("flat");
-            recall_btn.add_css_class("mode-menu-item");
-
-            let inner = GtkBox::new(Orientation::Horizontal, 10);
-            let name_lbl = Label::new(Some(&format!("'{name}")));
-            name_lbl.add_css_class("var-name");
-            name_lbl.set_halign(Align::Start);
-
-            let val_lbl = Label::new(Some(&formatted));
-            val_lbl.add_css_class("var-value");
-            val_lbl.set_halign(Align::End);
-            val_lbl.set_hexpand(true);
-
-            inner.append(&name_lbl);
-            inner.append(&val_lbl);
-            recall_btn.set_child(Some(&inner));
-
-            {
-                let cb = Rc::clone(&self.on_action);
-                let pop = self.vars_popover.clone();
-                let cmd = format!("'{name} load");
-                recall_btn.connect_clicked(move |_| {
-                    pop.popdown();
-                    dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.clone()));
+            rows.push(VarRowData {
+                name: name.clone(),
+                formatted: format_value_inline(calc, val),
+                is_macro: matches!(val, Value::Block(_)),
+                is_config: false,
+            });
+        }
+        for (name, body) in cfg_macros {
+            if !vars.contains_key(name) {
+                rows.push(VarRowData {
+                    name: name.clone(),
+                    formatted: format!("[{body}]"),
+                    is_macro: true,
+                    is_config: true,
                 });
             }
-
-            let del_btn = Button::builder().label("×").focus_on_click(false).build();
-            del_btn.add_css_class("flat");
-            del_btn.add_css_class("var-delete-btn");
-            {
-                let cb = Rc::clone(&self.on_action);
-                let pop = self.vars_popover.clone();
-                let cmd = format!("'{name} del");
-                del_btn.connect_clicked(move |_| {
-                    pop.popdown();
-                    dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.clone()));
-                });
-            }
-
-            row.append(&recall_btn);
-            row.append(&del_btn);
-            self.vars_list.append(&row);
+        }
+        *self.vars_rows.borrow_mut() = rows;
+        if self.vars_popover.is_visible() {
+            self.vars_dirty.set(true);
+        } else {
+            self.vars_dirty.set(false);
+            rebuild_vars_list(
+                &self.vars_list,
+                &self.vars_popover,
+                &self.vars_pending,
+                &self.vars_rows.borrow(),
+            );
         }
 
         // Menu actions sensitivity
@@ -425,8 +410,129 @@ impl ModeBar {
     }
 }
 
-/// Defer popover-triggered actions onto the main loop so `Popover::popdown` finishes
-/// releasing its GTK4/Wayland modal grab before widgets are rebuilt or hidden.
+/// Create a popover that only dispatches its queued action after GTK4 finishes
+/// closing it and releasing its Wayland modal grab (`closed` signal).
+fn make_popover(on_action: &Rc<dyn Fn(ModeAction)>) -> (Popover, Rc<RefCell<Option<ModeAction>>>) {
+    let popover = Popover::new();
+    popover.add_css_class("mode-popover");
+    let pending: Rc<RefCell<Option<ModeAction>>> = Rc::new(RefCell::new(None));
+    let pending_ref = Rc::clone(&pending);
+    let cb = Rc::clone(on_action);
+    popover.connect_closed(move |_| {
+        if let Some(action) = pending_ref.borrow_mut().take() {
+            dispatch_deferred(&cb, action);
+        }
+    });
+    (popover, pending)
+}
+
+fn queue_popover_action(
+    popover: &Popover,
+    pending: &Rc<RefCell<Option<ModeAction>>>,
+    action: ModeAction,
+) {
+    *pending.borrow_mut() = Some(action);
+    popover.popdown();
+}
+
+fn rebuild_vars_list(
+    vars_list: &GtkBox,
+    vars_popover: &Popover,
+    vars_pending: &Rc<RefCell<Option<ModeAction>>>,
+    rows: &[VarRowData],
+) {
+    while let Some(child) = vars_list.first_child() {
+        vars_list.remove(&child);
+    }
+    if rows.is_empty() {
+        let empty_box = GtkBox::new(Orientation::Vertical, 2);
+        empty_box.add_css_class("vars-empty");
+        let msg = Label::new(Some("No variables or macros defined"));
+        msg.set_halign(Align::Start);
+        let hint = Label::new(Some("e.g. 42 'x sto  or  [2 *] 'dbl sto"));
+        hint.add_css_class("mode-menu-hint");
+        hint.set_halign(Align::Start);
+        empty_box.append(&msg);
+        empty_box.append(&hint);
+        vars_list.append(&empty_box);
+        return;
+    }
+
+    for item in rows {
+        let row = GtkBox::new(Orientation::Horizontal, 4);
+        row.add_css_class("var-row");
+
+        // Avoid `tooltip_text` on widgets inside a Popover: on Wayland, nested tooltip
+        // xdg_popups inside a grabbing Popover can orphan the input grab on close.
+        let recall_btn = Button::builder()
+            .focus_on_click(false)
+            .hexpand(true)
+            .build();
+        recall_btn.add_css_class("flat");
+        recall_btn.add_css_class("mode-menu-item");
+
+        let inner = GtkBox::new(Orientation::Horizontal, 10);
+        let label_text = if item.is_macro {
+            item.name.clone()
+        } else {
+            format!("'{}", item.name)
+        };
+        let name_lbl = Label::new(Some(&label_text));
+        name_lbl.add_css_class("var-name");
+        name_lbl.set_halign(Align::Start);
+
+        let val_lbl = Label::new(Some(&item.formatted));
+        val_lbl.add_css_class("var-value");
+        val_lbl.set_halign(Align::End);
+        val_lbl.set_hexpand(true);
+        val_lbl.set_ellipsize(EllipsizeMode::End);
+        val_lbl.set_max_width_chars(28);
+
+        inner.append(&name_lbl);
+        inner.append(&val_lbl);
+        recall_btn.set_child(Some(&inner));
+
+        {
+            let pending = Rc::clone(vars_pending);
+            let pop = vars_popover.clone();
+            let cmd = if !item.is_config && is_reserved_name(&item.name) {
+                if item.is_macro {
+                    format!("'{} load eval", item.name)
+                } else {
+                    format!("'{} load", item.name)
+                }
+            } else {
+                item.name.clone()
+            };
+            recall_btn.connect_clicked(move |_| {
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.clone()));
+            });
+        }
+
+        row.append(&recall_btn);
+
+        if item.is_config {
+            let cfg_badge = Label::new(Some("cfg"));
+            cfg_badge.add_css_class("var-cfg-badge");
+            row.append(&cfg_badge);
+        } else {
+            let del_btn = Button::builder().label("×").focus_on_click(false).build();
+            del_btn.add_css_class("flat");
+            del_btn.add_css_class("var-delete-btn");
+            let pending = Rc::clone(vars_pending);
+            let pop = vars_popover.clone();
+            let cmd = format!("'{} del", item.name);
+            del_btn.connect_clicked(move |_| {
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.clone()));
+            });
+            row.append(&del_btn);
+        }
+
+        vars_list.append(&row);
+    }
+}
+
+/// Defer popover-triggered actions onto the main loop after `Popover::closed`.
 fn dispatch_deferred(cb: &Rc<dyn Fn(ModeAction)>, action: ModeAction) {
     let cb = Rc::clone(cb);
     glib::idle_add_local_once(move || {

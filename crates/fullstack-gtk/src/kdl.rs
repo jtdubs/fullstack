@@ -18,7 +18,11 @@ pub struct KdlNode {
 
 impl KdlNode {
     pub fn first_str(&self) -> Option<&str> {
-        match self.args.first()? {
+        self.nth_str(0)
+    }
+
+    pub fn nth_str(&self, idx: usize) -> Option<&str> {
+        match self.args.get(idx)? {
             KdlValue::Str(s) => Some(s.as_str()),
             _ => None,
         }

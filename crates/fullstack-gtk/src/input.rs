@@ -33,9 +33,9 @@ pub fn apply_tab_completion(
         };
         Some((comp.token_start, comp.candidates[comp.index].clone()))
     } else {
-        // Extract trailing non-whitespace token.
+        // Extract trailing non-whitespace / non-bracket token.
         let token_start = current
-            .rfind(char::is_whitespace)
+            .rfind(|c: char| c.is_whitespace() || c == '[')
             .map(|i| i + current[i..].chars().next().map_or(1, char::len_utf8))
             .unwrap_or(0);
         let prefix = &current[token_start..];
@@ -97,8 +97,8 @@ fn ends_with_numeric_exp(s: &str) -> bool {
 /// Returns the operator string to execute immediately for a space-gated instant key press,
 /// or `None` if the key should be inserted as normal text.
 pub fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
-    // Once a space has been typed, treat the line as a multi-word expression until Enter.
-    if current_text.chars().any(char::is_whitespace) {
+    // Once a space or block opener `[` has been typed, treat the line as a multi-word expression until Enter.
+    if current_text.chars().any(char::is_whitespace) || current_text.contains('[') {
         return None;
     }
 
@@ -162,6 +162,8 @@ mod tests {
         assert_eq!(instant_op_for_key(".5E", Key::plus), None);
         assert_eq!(instant_op_for_key("5 3", Key::plus), None);
         assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
+        assert_eq!(instant_op_for_key("[", Key::plus), None);
+        assert_eq!(instant_op_for_key("[2", Key::asterisk), None);
     }
 
     #[test]

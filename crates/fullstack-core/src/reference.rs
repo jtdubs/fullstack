@@ -536,6 +536,14 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Stack",
+        "eval",
+        "exec",
+        "[...] -> ...",
+        "Execute a quoted block `[ ... ]` from top of stack",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Stack",
         "sum",
         "",
         "x1..xn -> sum",
