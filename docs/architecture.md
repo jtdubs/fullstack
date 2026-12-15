@@ -2,7 +2,7 @@
 
 ## Crate Boundaries
 
-`fullstack` is split into two crates:
+`fullstack` is split into three crates:
 
 1. **`fullstack-core`** — 100% pure Rust library with zero GUI or IO dependencies.
    - `lexer`: tokenizes whitespace-separated commands, numbers, scientific notation, and glued
@@ -14,7 +14,11 @@
      undo/redo stacks, serializable `CalculatorState`, and atomic multi-token line evaluation.
    - `reference`: static searchable quick-reference catalog of commands, constants, units, and
      shortcuts.
-2. **`fullstack-gtk`** — Thin GTK4 native Wayland application.
+2. **`fullstack-cli`** (`fscalc`) — Lightweight, zero-GTK headless CLI and line-oriented REPL
+   depending only on `fullstack-core`.
+   - Supports one-shot expression evaluation, piped stdin scripts, and an interactive REPL with
+     `help` search and mode-aware prompts.
+3. **`fullstack-gtk`** (`fullstack`) — Thin GTK4 native Wayland application.
    - Owns the window, bottom-aligned scrollable stack view, always-focused single-line `Entry`,
      inline error banner, searchable quick-reference overlay (`help_overlay`), KDL configuration and
      theming (`config`), XDG session state persistence (`session`), command history navigation, and

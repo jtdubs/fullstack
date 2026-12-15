@@ -1,0 +1,81 @@
+.TH FSCALC 1 "2026-12-14" "fscalc 0.1.0" "User Commands"
+.SH NAME
+fscalc \- headless CLI and REPL for fullstack, an RPN calculator with first-class units
+.SH SYNOPSIS
+.B fscalc
+[\fIOPTIONS\fR] [\fIEXPRESSION\fR...]
+.SH DESCRIPTION
+.B fscalc
+is the lightweight, zero-GTK command-line frontend for
+.BR fullstack (1).
+It evaluates multi-word Reverse Polish Notation (RPN) expressions with first-class dimensional
+units, supports piped stdin scripts, and provides a line-oriented interactive REPL when run
+without arguments on a terminal.
+.SH OPTIONS
+.TP
+.BR \-e ", " \-\-eval " " \fIEXPR\fR
+Evaluate \fIEXPR\fR. May be specified multiple times; expressions are evaluated sequentially in
+the same calculator state.
+.TP
+.BR \-a ", " \-\-all
+Print the entire stack from bottom to top (one value per line) instead of only top-of-stack.
+.TP
+.BR \-s ", " \-\-stack
+Print the stack with level prefixes (\fBN:\fR down to \fB1:\fR).
+.TP
+.B \-\-deg
+Start in degrees angle mode.
+.TP
+.B \-\-rad
+Start in radians angle mode (default).
+.TP
+.BR \-V ", " \-\-version
+Print version information and exit.
+.TP
+.BR \-h ", " \-\-help
+Print usage information and exit.
+.SH REPL COMMANDS
+When invoked interactively without arguments, the following meta-commands are available in
+addition to all RPN commands:
+.TP
+.B help \fR[\fIquery\fR]
+Search the built-in command, constant, and unit reference catalog.
+.TP
+.B stack\fR, \fB.s
+Print the current stack without modifying it.
+.TP
+.B quit\fR, \fBexit\fR, \fB:q
+Exit the REPL (EOF / \fBCtrl+D\fR also exits).
+.SH EXAMPLES
+.TP
+Convert miles per hour to kilometers per hour:
+.EX
+fscalc "3 mi hr / * km hr / to"
+.EE
+.TP
+Evaluate trigonometric expressions in degrees:
+.EX
+fscalc --deg "90 sin"
+.EE
+.TP
+Chain multiple expressions and simplify SI units:
+.EX
+fscalc -e "10kg" -e "9.8m s 2 ^ / * simplify"
+.EE
+.TP
+Pipe expressions from standard input (lines starting with # are ignored):
+.EX
+printf '5ft 6in +\\nm to\\n' | fscalc
+.EE
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Evaluation or I/O error.
+.TP
+.B 2
+Invalid command-line options.
+.SH SEE ALSO
+.BR fullstack (1)

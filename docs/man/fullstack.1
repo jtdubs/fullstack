@@ -1,0 +1,72 @@
+.TH FULLSTACK 1 "2026-12-14" "fullstack 0.1.0" "User Commands"
+.SH NAME
+fullstack \- lightweight, keyboard-first Wayland RPN calculator with first-class units
+.SH SYNOPSIS
+.B fullstack
+.SH DESCRIPTION
+.B fullstack
+is a minimal GTK4 Wayland Reverse Polish Notation (RPN) calculator built around a
+bottom-aligned value stack and a single-line command entry bar with no button pad.
+.PP
+Multi-word RPN lines (such as
+.B 5 3 + 2 *
+or
+.B 3 mi hr / * km hr / to
+) are evaluated atomically: if any token fails, the stack, variables, and modes remain
+unchanged.
+.SH STACK MODEL
+Every stack entry is one of four types:
+.TP
+.B Scalar
+A dimensionless decimal number (\fB3\fR, \fB42.5\fR, \fB0xff\fR, \fB0b1010\fR).
+.TP
+.B Quantity
+A number with an attached unit (\fB3 km/hr\fR, \fB5.5 ft\fR, \fB20 degC\fR).
+.TP
+.B Unit
+A pure unit expression (\fBkm\fR, \fBkm/hr\fR, \fBm^2\fR). Bare unit tokens always push a Unit.
+.TP
+.B Ident
+A quoted variable identifier (\fB'x\fR, \fB'rate\fR) used with \fBstore\fR/\fBload\fR.
+.SH KEYBINDINGS
+.TP
+.B Enter
+Evaluate the command line, or duplicate top-of-stack when the input is empty.
+.TP
+.B Space-gated instant operators
+Before typing a space, \fB+\fR, \fB*\fR, \fB/\fR, \fB^\fR, \fB%\fR (and \fB\-\fR after a token
+or Numpad \fB\-\fR anytime) execute immediately without pressing Enter.
+.TP
+.B F1\fR, \fBCtrl+?\fR, \fBhelp [query]
+Toggle the searchable quick-reference overlay (\fBEsc\fR closes and returns focus to the input).
+.TP
+.B Delete\fR / \fBCtrl+BackSpace
+Drop top-of-stack when the input box is empty.
+.TP
+.B Tab
+Swap top two stack items when the input box is empty.
+.TP
+.B Up\fR / \fBDown
+Navigate command history.
+.TP
+.B Ctrl+Z\fR / \fBCtrl+Shift+Z
+Undo / redo stack and variable state.
+.TP
+.B Ctrl+C
+Copy top-of-stack when no text is selected in the input box.
+.TP
+.B Ctrl+L
+Clear the stack.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/fullstack/config.kdl
+Declarative KDL configuration for theme presets, font family/size, window geometry/decorations,
+default modes, and session persistence.
+.TP
+.I $XDG_CONFIG_HOME/fullstack/style.css
+Optional user CSS overrides layered on top of built-in styles.
+.TP
+.I $XDG_STATE_HOME/fullstack/state.json
+Persisted stack, variables, command history, active modes, and window geometry.
+.SH SEE ALSO
+.BR fscalc (1)

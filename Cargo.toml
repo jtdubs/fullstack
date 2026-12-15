@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/fullstack-core",
+    "crates/fullstack-cli",
     "crates/fullstack-gtk",
 ]
 
@@ -11,6 +12,7 @@ edition = "2024"
 license = "MIT-0"
 rust-version = "1.85"
 authors = ["jtdubs <jtdubs@gmail.com>"]
+repository = "https://github.com/jtdubs/fullstack"
 
 [workspace.dependencies]
 fullstack-core = { path = "crates/fullstack-core" }

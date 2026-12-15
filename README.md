@@ -66,11 +66,37 @@ first-class units.
 - **Persistent state**: Stack, variables, command history, active modes, and window geometry are
   automatically saved to `$XDG_STATE_HOME/fullstack/state.json` (disable via `session { persist false }`).
 
-## Building & Running
+## Headless CLI (`fscalc`)
 
-Requires Rust and GTK4 development headers (`libgtk-4-dev` on Debian/Ubuntu):
+`fscalc` is a lightweight, zero-GTK binary depending only on `fullstack-core`:
+
+```bash
+fscalc "3 mi hr / * km hr / to"       # 4.828032 km/hr
+fscalc --deg "90 sin"                  # 1
+printf '5ft 6in +\nm to\n' | fscalc    # 1.6764 m
+fscalc                                 # interactive REPL
+```
+
+## Building, Installing & Packaging
+
+Requires Rust 1.85+ and GTK4 development headers (`libgtk-4-dev` on Debian/Ubuntu; not needed if
+building `fullstack-cli` alone):
 
 ```bash
 just presubmit
 just run
+just run-cli "3 mi hr / * km hr / to"
+```
+
+Install binaries, desktop entry, icon, and man pages (supports `PREFIX` and `DESTDIR`):
+
+```bash
+just install
+PREFIX=/usr DESTDIR=/tmp/stage just install
+```
+
+Build Debian packages with `cargo-deb`:
+
+```bash
+just deb
 ```

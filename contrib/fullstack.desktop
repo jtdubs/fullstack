@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=fullstack
+GenericName=RPN Calculator
+Comment=Lightweight keyboard-first RPN calculator with first-class units
+Exec=fullstack
+Icon=io.github.jtdubs.fullstack
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;rpn;math;units;science;stack;
+StartupNotify=true
+StartupWMClass=io.github.jtdubs.fullstack

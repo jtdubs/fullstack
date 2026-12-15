@@ -1,0 +1,34 @@
+[package]
+name = "fullstack-cli"
+description = "Headless CLI and REPL for fullstack, an RPN calculator with first-class units"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fscalc"
+path = "src/main.rs"
+
+[dependencies]
+fullstack-core.workspace = true
+
+[package.metadata.deb]
+name = "fscalc"
+maintainer = "jtdubs <jtdubs@gmail.com>"
+copyright = "2026, jtdubs <jtdubs@gmail.com>"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Lightweight, headless RPN calculator CLI and REPL with multi-word evaluation \
+and first-class dimensional units. Depends only on fullstack-core with zero GUI \
+or network dependencies."""
+depends = "$auto"
+section = "math"
+priority = "optional"
+assets = [
+    ["target/release/fscalc", "usr/bin/", "755"],
+    ["docs/man/fscalc.1", "usr/share/man/man1/", "644"],
+    ["README.md", "usr/share/doc/fscalc/", "644"],
+]

@@ -1,10 +1,12 @@
 [package]
 name = "fullstack-gtk"
+description = "Lightweight, keyboard-first Wayland RPN calculator with first-class units"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "fullstack"
@@ -15,3 +17,23 @@ fullstack-core.workspace = true
 gtk4.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[package.metadata.deb]
+name = "fullstack"
+maintainer = "jtdubs <jtdubs@gmail.com>"
+copyright = "2026, jtdubs <jtdubs@gmail.com>"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Lightweight, keyboard-first Wayland RPN calculator built with Rust and GTK4. \
+Features a minimal bottom-aligned value stack, atomic multi-word line evaluation, \
+first-class dimensional units, KDL configuration, theming, and session persistence."""
+depends = "$auto"
+section = "math"
+priority = "optional"
+assets = [
+    ["target/release/fullstack", "usr/bin/", "755"],
+    ["contrib/fullstack.desktop", "usr/share/applications/io.github.jtdubs.fullstack.desktop", "644"],
+    ["assets/fullstack.svg", "usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg", "644"],
+    ["docs/man/fullstack.1", "usr/share/man/man1/", "644"],
+    ["README.md", "usr/share/doc/fullstack/", "644"],
+]
