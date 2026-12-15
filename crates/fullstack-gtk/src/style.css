@@ -3,12 +3,13 @@ window {
 }
 
 .stack-container {
-    padding: 8px 12px 4px 12px;
+    padding: 6px 10px 4px 10px;
 }
 
 .stack-row {
-    padding: 3px 6px;
-    border-radius: 4px;
+    padding: 5px 8px;
+    border-bottom: 1px solid alpha(currentColor, 0.09);
+    border-left: 2px solid transparent;
 }
 
 .stack-row:hover {
@@ -16,13 +17,23 @@ window {
 }
 
 .tos-row {
-    background-color: alpha(currentColor, 0.05);
+    background-color: alpha(@accent_bg_color, 0.12);
+    border-left: 2px solid @accent_bg_color;
+    border-bottom: none;
+    border-radius: 3px;
 }
 
 .stack-index {
     opacity: 0.45;
-    font-size: 0.9em;
-    min-width: 32px;
+    font-size: 0.85em;
+    min-width: 30px;
+    padding-right: 6px;
+    border-right: 1px solid alpha(currentColor, 0.10);
+}
+
+.tos-row .stack-index {
+    opacity: 0.75;
+    font-weight: 700;
 }
 
 .stack-number {
@@ -54,10 +65,23 @@ window {
 
 .input-box {
     padding: 8px 10px 10px 10px;
-    border-top: 1px solid alpha(currentColor, 0.12);
+    border-top: 1px solid alpha(currentColor, 0.14);
 }
 
 .command-entry {
     font-family: monospace;
     font-size: 1.1em;
+}
+
+.status-pills {
+    margin-left: 6px;
+}
+
+.status-pill {
+    font-size: 0.78em;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background-color: alpha(@accent_bg_color, 0.18);
+    color: @accent_color;
 }

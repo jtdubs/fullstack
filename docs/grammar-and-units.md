@@ -42,6 +42,7 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
 
 - **Arithmetic**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `neg`, `inv`, `sqrt`, `abs`, `sin`, `cos`,
   `tan`, `asin`, `acos`, `atan`, `ln`, `log10`, `log2`, `exp`, `floor`, `ceil`, `round`
-- **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
+- **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `sum`, `mean`/`avg`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
+- **Formatting**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle)
 - **Units**: `to`, `scalar`, `simplify`, `si`
 - **Constants**: `pi`, `e`, `c`, `g0`, `Na`, `k_B`

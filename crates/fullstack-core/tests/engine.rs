@@ -143,6 +143,51 @@ fn atomic_rollback_and_undo_redo() {
     assert_eq!(calc.top().unwrap().to_string(), "30");
 }
 
+#[test]
+fn formatting_modes_and_status_pills() {
+    let mut calc = Calculator::new();
+    calc.eval_line("Na").unwrap();
+    let (num, unit) = calc.format_value(calc.top().unwrap());
+    assert_eq!(num, "6.02214076e23");
+    assert_eq!(unit.as_deref(), Some("1/mol"));
+    assert!(calc.status_pills().is_empty());
+
+    calc.eval_line("clear 12345.678").unwrap();
+    calc.eval_line("2 fix").unwrap();
+    assert_eq!(calc.status_pills(), vec!["FIX 2"]);
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "12345.68");
+
+    calc.eval_line("sep").unwrap();
+    assert_eq!(calc.status_pills(), vec!["FIX 2", "SEP"]);
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "12,345.68");
+
+    calc.eval_line("sci").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1.2345678e4");
+
+    calc.eval_line("eng").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "12.345678e3");
+
+    calc.eval_line("norm").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "12,345.678");
+}
+
+#[test]
+fn extra_stack_operations() {
+    let mut calc = Calculator::new();
+    calc.eval_line("10 20 30 depth").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "3");
+
+    calc.eval_line("drop 3 pick").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "10");
+
+    calc.eval_line("drop sum").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "60");
+
+    let mut qcalc = Calculator::new();
+    qcalc.eval_line("2ft 4ft 6ft mean").unwrap();
+    assert_eq!(qcalc.top().unwrap().to_string(), "4 ft");
+}
+
 proptest! {
     #[test]
     fn length_conversion_roundtrip(val in -1_000_000i64..1_000_000i64) {

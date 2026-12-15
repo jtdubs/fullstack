@@ -1,8 +1,10 @@
 pub mod engine;
 pub mod error;
+pub mod format;
 pub mod lexer;
 pub mod units;
 
-pub use engine::{Calculator, Value, format_decimal};
+pub use engine::{Calculator, Value};
 pub use error::CalcError;
+pub use format::{FormatOptions, NumberFormat, format_decimal, format_decimal_with};
 pub use units::{Dimension, UnitExpr};

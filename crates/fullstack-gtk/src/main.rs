@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use fullstack_core::{Calculator, Value};
@@ -70,6 +70,32 @@ impl AppState {
     }
 }
 
+#[derive(Clone)]
+struct UiHandles {
+    stack_box: GtkBox,
+    scrolled: ScrolledWindow,
+    error_label: Label,
+    pills_box: GtkBox,
+    pinned_to_bottom: Rc<Cell<bool>>,
+}
+
+impl UiHandles {
+    fn refresh(&self, calc: &Calculator) {
+        self.pinned_to_bottom.set(true);
+        refresh_stack(calc, &self.stack_box, &self.scrolled);
+        refresh_pills(calc, &self.pills_box);
+    }
+
+    fn show_error(&self, msg: &str) {
+        self.error_label.set_text(msg);
+        self.error_label.set_visible(true);
+    }
+
+    fn clear_error(&self) {
+        self.error_label.set_visible(false);
+    }
+}
+
 fn main() -> glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| load_css());
@@ -95,7 +121,7 @@ fn build_ui(app: &Application) {
     let root = GtkBox::new(Orientation::Vertical, 0);
 
     // Bottom-aligned scrollable stack view.
-    let stack_box = GtkBox::new(Orientation::Vertical, 2);
+    let stack_box = GtkBox::new(Orientation::Vertical, 0);
     stack_box.add_css_class("stack-container");
     stack_box.set_valign(Align::End);
     stack_box.set_vexpand(true);
@@ -107,6 +133,36 @@ fn build_ui(app: &Application) {
         .child(&stack_box)
         .build();
 
+    // Keep TOS anchored to the bottom across vertical window resizes while the user
+    // hasn't manually scrolled up into older stack history.
+    let pinned_to_bottom = Rc::new(Cell::new(true));
+    let adjusting = Rc::new(Cell::new(false));
+    {
+        let vadj = scrolled.vadjustment();
+        let pinned = Rc::clone(&pinned_to_bottom);
+        let adj_guard = Rc::clone(&adjusting);
+        vadj.connect_value_changed(move |adj| {
+            if adj_guard.get() {
+                return;
+            }
+            let max_val = (adj.upper() - adj.page_size()).max(0.0);
+            pinned.set(adj.value() >= max_val - 2.0);
+        });
+
+        let pinned = Rc::clone(&pinned_to_bottom);
+        let adj_guard = Rc::clone(&adjusting);
+        vadj.connect_changed(move |adj| {
+            if pinned.get() {
+                let target = (adj.upper() - adj.page_size()).max(0.0);
+                if (adj.value() - target).abs() > 0.5 {
+                    adj_guard.set(true);
+                    adj.set_value(target);
+                    adj_guard.set(false);
+                }
+            }
+        });
+    }
+
     // Inline error banner (hidden when idle).
     let error_label = Label::new(None);
     error_label.add_css_class("error-bar");
@@ -115,20 +171,34 @@ fn build_ui(app: &Application) {
     error_label.set_wrap(true);
     error_label.set_visible(false);
 
-    // Single-line command input.
+    // Single-line command input + inline status pills (only visible when non-default).
     let entry = Entry::builder()
         .hexpand(true)
         .placeholder_text("5 3 + 2 *   |   3 mi hr / * km hr / to")
         .build();
     entry.add_css_class("command-entry");
 
+    let pills_box = GtkBox::new(Orientation::Horizontal, 4);
+    pills_box.add_css_class("status-pills");
+    pills_box.set_valign(Align::Center);
+    pills_box.set_visible(false);
+
     let input_box = GtkBox::new(Orientation::Horizontal, 0);
     input_box.add_css_class("input-box");
     input_box.append(&entry);
+    input_box.append(&pills_box);
 
     root.append(&scrolled);
     root.append(&error_label);
     root.append(&input_box);
+
+    let ui = UiHandles {
+        stack_box,
+        scrolled,
+        error_label,
+        pills_box,
+        pinned_to_bottom,
+    };
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -140,10 +210,10 @@ fn build_ui(app: &Application) {
 
     // Clear error as soon as the user types.
     {
-        let error_label = error_label.clone();
+        let ui = ui.clone();
         entry.connect_changed(move |_| {
-            if error_label.is_visible() {
-                error_label.set_visible(false);
+            if ui.error_label.is_visible() {
+                ui.clear_error();
             }
         });
     }
@@ -151,9 +221,7 @@ fn build_ui(app: &Application) {
     // Evaluate line on Enter (bare Enter duplicates top-of-stack).
     {
         let state = Rc::clone(&state);
-        let stack_box = stack_box.clone();
-        let scrolled = scrolled.clone();
-        let error_label = error_label.clone();
+        let ui = ui.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
             let result = {
@@ -168,26 +236,23 @@ fn build_ui(app: &Application) {
             match result {
                 Ok(()) => {
                     entry.set_text("");
-                    error_label.set_visible(false);
-                    refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                    ui.clear_error();
+                    ui.refresh(&state.borrow().calc);
                 }
                 Err(err) => {
-                    error_label.set_text(&err.to_string());
-                    error_label.set_visible(true);
+                    ui.show_error(&err.to_string());
                 }
             }
         });
     }
 
-    // Keyboard shortcuts on the Entry (history, undo/redo, copy TOS, clear, escape).
+    // Keyboard shortcuts on the Entry (instant ops, history, undo/redo, copy TOS, clear, drop/swap).
     {
         let key_controller = EventControllerKey::new();
         // Capture phase is required so we intercept before Entry's internal GtkText consumes keys.
         key_controller.set_propagation_phase(PropagationPhase::Capture);
         let state = Rc::clone(&state);
-        let stack_box = stack_box.clone();
-        let scrolled = scrolled.clone();
-        let error_label = error_label.clone();
+        let ui = ui.clone();
         let entry_ref = entry.clone();
 
         key_controller.connect_key_pressed(move |_, key, _, mods| {
@@ -216,12 +281,11 @@ fn build_ui(app: &Application) {
                         match result {
                             Ok(()) => {
                                 entry_ref.set_text("");
-                                error_label.set_visible(false);
-                                refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                                ui.clear_error();
+                                ui.refresh(&state.borrow().calc);
                             }
                             Err(err) => {
-                                error_label.set_text(&err.to_string());
-                                error_label.set_visible(true);
+                                ui.show_error(&err.to_string());
                             }
                         }
                         return glib::Propagation::Stop;
@@ -246,49 +310,46 @@ fn build_ui(app: &Application) {
                     glib::Propagation::Stop
                 }
                 Key::Escape => {
-                    if !entry_ref.text().is_empty() || error_label.is_visible() {
+                    if !entry_ref.text().is_empty() || ui.error_label.is_visible() {
                         entry_ref.set_text("");
-                        error_label.set_visible(false);
+                        ui.clear_error();
                     }
+                    glib::Propagation::Stop
+                }
+                Key::Delete if !ctrl && !alt && entry_ref.text().is_empty() => {
+                    let res = state.borrow_mut().calc.eval_line("drop");
+                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    glib::Propagation::Stop
+                }
+                Key::BackSpace if ctrl && entry_ref.text().is_empty() => {
+                    let res = state.borrow_mut().calc.eval_line("drop");
+                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    glib::Propagation::Stop
+                }
+                Key::Tab if !ctrl && !alt && entry_ref.text().is_empty() => {
+                    let res = state.borrow_mut().calc.eval_line("swap");
+                    handle_stack_action(res, &state.borrow().calc, &ui);
                     glib::Propagation::Stop
                 }
                 Key::z | Key::Z if ctrl && shift => {
                     let res = state.borrow_mut().calc.redo();
-                    handle_stack_action(
-                        res,
-                        &state.borrow().calc,
-                        &stack_box,
-                        &scrolled,
-                        &error_label,
-                    );
+                    handle_stack_action(res, &state.borrow().calc, &ui);
                     glib::Propagation::Stop
                 }
                 Key::z if ctrl => {
                     let res = state.borrow_mut().calc.undo();
-                    handle_stack_action(
-                        res,
-                        &state.borrow().calc,
-                        &stack_box,
-                        &scrolled,
-                        &error_label,
-                    );
+                    handle_stack_action(res, &state.borrow().calc, &ui);
                     glib::Propagation::Stop
                 }
                 Key::y if ctrl => {
                     let res = state.borrow_mut().calc.redo();
-                    handle_stack_action(
-                        res,
-                        &state.borrow().calc,
-                        &stack_box,
-                        &scrolled,
-                        &error_label,
-                    );
+                    handle_stack_action(res, &state.borrow().calc, &ui);
                     glib::Propagation::Stop
                 }
                 Key::l | Key::L if ctrl => {
                     state.borrow_mut().calc.clear();
-                    error_label.set_visible(false);
-                    refresh_stack(&state.borrow().calc, &stack_box, &scrolled);
+                    ui.clear_error();
+                    ui.refresh(&state.borrow().calc);
                     glib::Propagation::Stop
                 }
                 Key::c | Key::C if ctrl => {
@@ -314,18 +375,15 @@ fn build_ui(app: &Application) {
 fn handle_stack_action(
     res: Result<(), fullstack_core::CalcError>,
     calc: &Calculator,
-    stack_box: &GtkBox,
-    scrolled: &ScrolledWindow,
-    error_label: &Label,
+    ui: &UiHandles,
 ) {
     match res {
         Ok(()) => {
-            error_label.set_visible(false);
-            refresh_stack(calc, stack_box, scrolled);
+            ui.clear_error();
+            ui.refresh(calc);
         }
         Err(err) => {
-            error_label.set_text(&err.to_string());
-            error_label.set_visible(true);
+            ui.show_error(&err.to_string());
         }
     }
 }
@@ -339,18 +397,32 @@ fn refresh_stack(calc: &Calculator, stack_box: &GtkBox, scrolled: &ScrolledWindo
     let len = items.len();
     for (idx, value) in items.iter().enumerate() {
         let level = len - idx;
-        let row = build_stack_row(level, value, level == 1);
+        let row = build_stack_row(calc, level, value, level == 1);
         stack_box.append(&row);
     }
 
     // Keep top-of-stack scrolled into view at the bottom.
     let vadj = scrolled.vadjustment();
     glib::idle_add_local_once(move || {
-        vadj.set_value(vadj.upper() - vadj.page_size());
+        vadj.set_value((vadj.upper() - vadj.page_size()).max(0.0));
     });
 }
 
-fn build_stack_row(level: usize, value: &Value, is_tos: bool) -> GtkBox {
+fn refresh_pills(calc: &Calculator, pills_box: &GtkBox) {
+    while let Some(child) = pills_box.first_child() {
+        pills_box.remove(&child);
+    }
+
+    let pills = calc.status_pills();
+    pills_box.set_visible(!pills.is_empty());
+    for text in pills {
+        let pill = Label::new(Some(&text));
+        pill.add_css_class("status-pill");
+        pills_box.append(&pill);
+    }
+}
+
+fn build_stack_row(calc: &Calculator, level: usize, value: &Value, is_tos: bool) -> GtkBox {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.add_css_class("stack-row");
     if is_tos {
@@ -366,7 +438,7 @@ fn build_stack_row(level: usize, value: &Value, is_tos: bool) -> GtkBox {
     value_box.set_hexpand(true);
     value_box.set_halign(Align::End);
 
-    let (num_str, unit_str) = value.format_parts();
+    let (num_str, unit_str) = calc.format_value(value);
     match (num_str.is_empty(), unit_str) {
         (false, None) => {
             let num = Label::new(Some(&num_str));
@@ -391,7 +463,7 @@ fn build_stack_row(level: usize, value: &Value, is_tos: bool) -> GtkBox {
 
     row.append(&value_box);
 
-    // Clicking a stack row copies its formatted value to the clipboard.
+    // Clicking a stack row copies its raw pasteable value (no thousands separators).
     let copy_text = value.to_string();
     let click = GestureClick::new();
     click.connect_released(move |_, _, _, _| {

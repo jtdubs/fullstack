@@ -23,6 +23,8 @@ first-class units.
   a token, or Numpad `-` anytime) execute immediately without pressing Enter (`1 ↵ 1 +` → `2`).
   Once you press Space, operators type normally as part of a multi-word line until `Enter`.
 - `Enter`: Evaluate command line (or duplicate top-of-stack if empty)
+- `Delete` / `Ctrl+BackSpace` (on empty input): Drop top-of-stack
+- `Tab` (on empty input): Swap top two stack items
 - `Up` / `Down`: Command history
 - `Ctrl+Z` / `Ctrl+Shift+Z`: Undo / redo stack state
 - `Ctrl+C`: Copy top-of-stack (when no text is selected in the input box)

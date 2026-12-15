@@ -4,6 +4,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
 
 use crate::error::CalcError;
+use crate::format::{FormatOptions, NumberFormat, format_decimal, format_decimal_with};
 use crate::lexer::{self, Command, Token};
 use crate::units::{Dimension, UnitExpr, decimal_powi, registry};
 
@@ -19,9 +20,13 @@ pub enum Value {
 
 impl Value {
     pub fn format_parts(&self) -> (String, Option<String>) {
+        self.format_parts_with(FormatOptions::raw())
+    }
+
+    pub fn format_parts_with(&self, opts: FormatOptions) -> (String, Option<String>) {
         match self {
-            Self::Scalar(n) => (format_decimal(*n), None),
-            Self::Quantity(n, u) => (format_decimal(*n), Some(u.to_string())),
+            Self::Scalar(n) => (format_decimal_with(*n, opts), None),
+            Self::Quantity(n, u) => (format_decimal_with(*n, opts), Some(u.to_string())),
             Self::Unit(u) => (String::new(), Some(u.to_string())),
         }
     }
@@ -37,22 +42,13 @@ impl fmt::Display for Value {
     }
 }
 
-/// Format a `Decimal` cleanly for human display (rounding 28th-digit noise, stripping trailing
-/// zeros and `-0`).
-pub fn format_decimal(d: Decimal) -> String {
-    let mut norm = d.round_sf(24).unwrap_or(d).normalize();
-    if norm.is_zero() {
-        norm = Decimal::ZERO;
-    }
-    norm.to_string()
-}
-
 /// Deterministic RPN calculator state machine with atomic line evaluation and undo/redo history.
 #[derive(Debug, Clone, Default)]
 pub struct Calculator {
     stack: Vec<Value>,
     undo_stack: Vec<Vec<Value>>,
     redo_stack: Vec<Vec<Value>>,
+    format_options: FormatOptions,
 }
 
 impl Calculator {
@@ -66,6 +62,18 @@ impl Calculator {
 
     pub fn top(&self) -> Option<&Value> {
         self.stack.last()
+    }
+
+    pub fn format_options(&self) -> FormatOptions {
+        self.format_options
+    }
+
+    pub fn format_value(&self, value: &Value) -> (String, Option<String>) {
+        value.format_parts_with(self.format_options)
+    }
+
+    pub fn status_pills(&self) -> Vec<String> {
+        self.format_options.status_pills()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -126,13 +134,18 @@ impl Calculator {
         }
 
         let mut working = self.stack.clone();
+        let mut working_opts = self.format_options;
         for tok in tokens {
-            apply_token(&mut working, tok)?;
+            apply_token(&mut working, &mut working_opts, tok)?;
         }
 
-        let prev = std::mem::replace(&mut self.stack, working);
-        self.push_undo(prev);
-        self.redo_stack.clear();
+        let stack_changed = working != self.stack;
+        self.format_options = working_opts;
+        if stack_changed {
+            let prev = std::mem::replace(&mut self.stack, working);
+            self.push_undo(prev);
+            self.redo_stack.clear();
+        }
         Ok(())
     }
 
@@ -144,7 +157,11 @@ impl Calculator {
     }
 }
 
-fn apply_token(stack: &mut Vec<Value>, token: Token) -> Result<(), CalcError> {
+fn apply_token(
+    stack: &mut Vec<Value>,
+    opts: &mut FormatOptions,
+    token: Token,
+) -> Result<(), CalcError> {
     match token {
         Token::Number(n) => {
             stack.push(Value::Scalar(n));
@@ -158,7 +175,7 @@ fn apply_token(stack: &mut Vec<Value>, token: Token) -> Result<(), CalcError> {
             stack.push(Value::Unit(u));
             Ok(())
         }
-        Token::Command(cmd) => apply_command(stack, cmd),
+        Token::Command(cmd) => apply_command(stack, opts, cmd),
     }
 }
 
@@ -183,7 +200,11 @@ fn pop2(stack: &mut Vec<Value>, op: &str) -> Result<(Value, Value), CalcError> {
     Ok((lhs, rhs))
 }
 
-fn apply_command(stack: &mut Vec<Value>, cmd: Command) -> Result<(), CalcError> {
+fn apply_command(
+    stack: &mut Vec<Value>,
+    opts: &mut FormatOptions,
+    cmd: Command,
+) -> Result<(), CalcError> {
     match cmd {
         Command::Add => {
             let (lhs, rhs) = pop2(stack, "+")?;
@@ -330,6 +351,63 @@ fn apply_command(stack: &mut Vec<Value>, cmd: Command) -> Result<(), CalcError> 
             let third = stack.remove(len - 3);
             stack.push(third);
         }
+        Command::Depth => {
+            stack.push(Value::Scalar(Decimal::from(stack.len())));
+        }
+        Command::Pick => {
+            let idx_val = pop1(stack, "pick")?;
+            let level = match idx_val {
+                Value::Scalar(n) if n.fract().is_zero() && n >= Decimal::ONE => {
+                    n.to_usize().ok_or(CalcError::Overflow)?
+                }
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`pick` requires a positive integer stack level (1 = top)".into(),
+                    ));
+                }
+            };
+            if level > stack.len() {
+                return Err(CalcError::StackUnderflow {
+                    op: "pick".into(),
+                    needed: level,
+                    available: stack.len(),
+                });
+            }
+            let picked = stack[stack.len() - level].clone();
+            stack.push(picked);
+        }
+        Command::Sum => {
+            if stack.is_empty() {
+                return Err(CalcError::StackUnderflow {
+                    op: "sum".into(),
+                    needed: 1,
+                    available: 0,
+                });
+            }
+            let mut items = stack.drain(..);
+            let mut acc = items.next().expect("non-empty");
+            for item in items {
+                acc = eval_add_sub(acc, item, false)?;
+            }
+            stack.push(acc);
+        }
+        Command::Mean => {
+            if stack.is_empty() {
+                return Err(CalcError::StackUnderflow {
+                    op: "mean".into(),
+                    needed: 1,
+                    available: 0,
+                });
+            }
+            let count = Decimal::from(stack.len());
+            let mut items = stack.drain(..);
+            let mut acc = items.next().expect("non-empty");
+            for item in items {
+                acc = eval_add_sub(acc, item, false)?;
+            }
+            let avg = eval_mul_div(acc, Value::Scalar(count), true)?;
+            stack.push(avg);
+        }
         Command::Clear => {
             stack.clear();
         }
@@ -337,6 +415,40 @@ fn apply_command(stack: &mut Vec<Value>, cmd: Command) -> Result<(), CalcError> 
             return Err(CalcError::InvalidOperation(
                 "`undo`/`redo` must be invoked as a standalone command".into(),
             ));
+        }
+
+        // --- Formatting ---
+        Command::Norm => {
+            opts.number_format = NumberFormat::Normal;
+        }
+        Command::Fix => {
+            let v = pop1(stack, "fix")?;
+            let dp = match v {
+                Value::Scalar(n) if n.fract().is_zero() && !n.is_sign_negative() => {
+                    let u = n.to_u32().ok_or(CalcError::Overflow)?;
+                    if u > 15 {
+                        return Err(CalcError::InvalidOperation(
+                            "`fix` precision must be between 0 and 15".into(),
+                        ));
+                    }
+                    u
+                }
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`fix` requires an integer precision (0..=15)".into(),
+                    ));
+                }
+            };
+            opts.number_format = NumberFormat::Fixed(dp);
+        }
+        Command::Sci => {
+            opts.number_format = NumberFormat::Scientific;
+        }
+        Command::Eng => {
+            opts.number_format = NumberFormat::Engineering;
+        }
+        Command::Sep => {
+            opts.thousands_sep = !opts.thousands_sep;
         }
 
         // --- Unit operations ---
