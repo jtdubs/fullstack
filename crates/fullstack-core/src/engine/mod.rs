@@ -1,0 +1,278 @@
+mod ops;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+
+use crate::error::CalcError;
+use crate::format::{FormatOptions, NumberBase, format_decimal, format_decimal_with};
+use crate::lexer::{self, Command, Token};
+use crate::units::UnitExpr;
+
+const MAX_UNDO_HISTORY: usize = 500;
+
+/// Angle interpretation mode for bare scalars in trigonometric operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AngleMode {
+    #[default]
+    Radians,
+    Degrees,
+    Gradians,
+}
+
+/// One of the four stack value types in `fullstack`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Value {
+    Scalar(Decimal),
+    Quantity(Decimal, UnitExpr),
+    Unit(UnitExpr),
+    Ident(String),
+}
+
+impl Value {
+    pub fn format_parts(&self) -> (String, Option<String>) {
+        self.format_parts_with(FormatOptions::raw())
+    }
+
+    pub fn format_parts_with(&self, opts: FormatOptions) -> (String, Option<String>) {
+        match self {
+            Self::Scalar(n) => (format_decimal_with(*n, opts), None),
+            Self::Quantity(n, u) => {
+                let dec_opts = FormatOptions {
+                    number_base: NumberBase::Dec,
+                    ..opts
+                };
+                (format_decimal_with(*n, dec_opts), Some(u.to_string()))
+            }
+            Self::Unit(u) => (String::new(), Some(u.to_string())),
+            Self::Ident(name) => (format!("'{name}"), None),
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scalar(n) => write!(f, "{}", format_decimal(*n)),
+            Self::Quantity(n, u) => write!(f, "{} {}", format_decimal(*n), u),
+            Self::Unit(u) => write!(f, "{}", u),
+            Self::Ident(name) => write!(f, "'{name}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Snapshot {
+    stack: Vec<Value>,
+    vars: BTreeMap<String, Value>,
+    format_options: FormatOptions,
+    angle_mode: AngleMode,
+}
+
+/// Serializable snapshot of a `Calculator`'s persistent state.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CalculatorState {
+    pub stack: Vec<Value>,
+    pub vars: BTreeMap<String, Value>,
+    pub format_options: FormatOptions,
+    pub angle_mode: AngleMode,
+}
+
+/// Deterministic RPN calculator state machine with atomic line evaluation and undo/redo history.
+#[derive(Debug, Clone, Default)]
+pub struct Calculator {
+    stack: Vec<Value>,
+    vars: BTreeMap<String, Value>,
+    undo_stack: VecDeque<Snapshot>,
+    redo_stack: VecDeque<Snapshot>,
+    format_options: FormatOptions,
+    angle_mode: AngleMode,
+}
+
+impl Calculator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_defaults(format_options: FormatOptions, angle_mode: AngleMode) -> Self {
+        Self {
+            format_options,
+            angle_mode,
+            ..Self::default()
+        }
+    }
+
+    pub fn from_state(state: CalculatorState) -> Self {
+        Self {
+            stack: state.stack,
+            vars: state.vars,
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+            format_options: state.format_options,
+            angle_mode: state.angle_mode,
+        }
+    }
+
+    pub fn export_state(&self) -> CalculatorState {
+        CalculatorState {
+            stack: self.stack.clone(),
+            vars: self.vars.clone(),
+            format_options: self.format_options,
+            angle_mode: self.angle_mode,
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn top(&self) -> Option<&Value> {
+        self.stack.last()
+    }
+
+    pub fn vars(&self) -> &BTreeMap<String, Value> {
+        &self.vars
+    }
+
+    pub fn format_options(&self) -> FormatOptions {
+        self.format_options
+    }
+
+    pub fn angle_mode(&self) -> AngleMode {
+        self.angle_mode
+    }
+
+    pub fn format_value(&self, value: &Value) -> (String, Option<String>) {
+        value.format_parts_with(self.format_options)
+    }
+
+    pub fn status_pills(&self) -> Vec<String> {
+        let mut pills = Vec::new();
+        match self.angle_mode {
+            AngleMode::Radians => {}
+            AngleMode::Degrees => pills.push("DEG".to_string()),
+            AngleMode::Gradians => pills.push("GRAD".to_string()),
+        }
+        pills.extend(self.format_options.status_pills());
+        pills
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn undo(&mut self) -> Result<(), CalcError> {
+        let prev = self.undo_stack.pop_back().ok_or(CalcError::NothingToUndo)?;
+        let current = Snapshot {
+            stack: std::mem::replace(&mut self.stack, prev.stack),
+            vars: std::mem::replace(&mut self.vars, prev.vars),
+            format_options: std::mem::replace(&mut self.format_options, prev.format_options),
+            angle_mode: std::mem::replace(&mut self.angle_mode, prev.angle_mode),
+        };
+        self.redo_stack.push_back(current);
+        Ok(())
+    }
+
+    pub fn redo(&mut self) -> Result<(), CalcError> {
+        let next = self.redo_stack.pop_back().ok_or(CalcError::NothingToRedo)?;
+        let current = Snapshot {
+            stack: std::mem::replace(&mut self.stack, next.stack),
+            vars: std::mem::replace(&mut self.vars, next.vars),
+            format_options: std::mem::replace(&mut self.format_options, next.format_options),
+            angle_mode: std::mem::replace(&mut self.angle_mode, next.angle_mode),
+        };
+        self.undo_stack.push_back(current);
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        if self.stack.is_empty() {
+            return;
+        }
+        self.push_undo(self.snapshot());
+        self.stack.clear();
+        self.redo_stack.clear();
+    }
+
+    /// Evaluate a full command line atomically.
+    ///
+    /// - An empty/whitespace-only line duplicates top-of-stack (no-op if the stack is empty).
+    /// - On any error, the stack, variables, and modes are left untouched.
+    pub fn eval_line(&mut self, line: &str) -> Result<(), CalcError> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if let Some(top) = self.stack.last().cloned() {
+                self.push_undo(self.snapshot());
+                self.stack.push(top);
+                self.redo_stack.clear();
+            }
+            return Ok(());
+        }
+
+        let tokens = lexer::tokenize(trimmed)?;
+
+        // Handle standalone undo/redo without polluting undo history.
+        if tokens.len() == 1 {
+            match &tokens[0] {
+                Token::Command(Command::Undo) => return self.undo(),
+                Token::Command(Command::Redo) => return self.redo(),
+                _ => {}
+            }
+        }
+
+        let mut ctx = EvalCtx {
+            stack: self.stack.clone(),
+            vars: self.vars.clone(),
+            opts: self.format_options,
+            angle_mode: self.angle_mode,
+        };
+        for tok in tokens {
+            ops::apply_token(&mut ctx, tok)?;
+        }
+
+        let state_changed = ctx.stack != self.stack
+            || ctx.vars != self.vars
+            || ctx.opts != self.format_options
+            || ctx.angle_mode != self.angle_mode;
+        if state_changed {
+            let prev = Snapshot {
+                stack: std::mem::replace(&mut self.stack, ctx.stack),
+                vars: std::mem::replace(&mut self.vars, ctx.vars),
+                format_options: std::mem::replace(&mut self.format_options, ctx.opts),
+                angle_mode: std::mem::replace(&mut self.angle_mode, ctx.angle_mode),
+            };
+            self.push_undo(prev);
+            self.redo_stack.clear();
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            stack: self.stack.clone(),
+            vars: self.vars.clone(),
+            format_options: self.format_options,
+            angle_mode: self.angle_mode,
+        }
+    }
+
+    fn push_undo(&mut self, snapshot: Snapshot) {
+        if self.undo_stack.len() >= MAX_UNDO_HISTORY {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(snapshot);
+    }
+}
+
+pub(super) struct EvalCtx {
+    pub(super) stack: Vec<Value>,
+    pub(super) vars: BTreeMap<String, Value>,
+    pub(super) opts: FormatOptions,
+    pub(super) angle_mode: AngleMode,
+}

@@ -73,16 +73,16 @@ pub fn format_decimal(d: Decimal) -> String {
 
 /// Format a `Decimal` according to the given `FormatOptions`.
 pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
+    if opts.number_base != NumberBase::Dec
+        && d.fract().is_zero()
+        && let Some(n) = d.to_i128()
+    {
+        return format_radix(n, opts.number_base);
+    }
+
     let mut norm = d.round_sf(24).unwrap_or(d).normalize();
     if norm.is_zero() {
         norm = Decimal::ZERO;
-    }
-
-    if opts.number_base != NumberBase::Dec
-        && norm.fract().is_zero()
-        && let Some(n) = norm.to_i128()
-    {
-        return format_radix(n, opts.number_base);
     }
 
     match opts.number_format {
@@ -99,7 +99,10 @@ pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
             }
         }
         NumberFormat::Fixed(dp) => {
-            let rounded = norm.round_dp(dp);
+            let mut rounded = norm.round_dp(dp);
+            if rounded.is_zero() {
+                rounded = Decimal::ZERO;
+            }
             let s = format!("{rounded:.prec$}", prec = dp as usize);
             if opts.thousands_sep {
                 insert_thousands_sep(&s)

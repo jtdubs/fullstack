@@ -131,9 +131,9 @@ impl ModeBar {
         let angle_box = GtkBox::new(Orientation::Vertical, 2);
         let mut angle_items = Vec::new();
         for (mode, label, cmd) in [
-            (AngleMode::Radians, "Radians", "rad"),
-            (AngleMode::Degrees, "Degrees", "deg"),
-            (AngleMode::Gradians, "Gradians", "grad"),
+            (AngleMode::Radians, "Radians", "radmode"),
+            (AngleMode::Degrees, "Degrees", "degmode"),
+            (AngleMode::Gradians, "Gradians", "gradmode"),
         ] {
             let btn = build_menu_item(label, cmd);
             let cb = Rc::clone(&on_action);

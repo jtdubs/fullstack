@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use fullstack_core::{ReferenceEntry, ReferenceKind, search_entries};
-use gtk4::gdk::{Key, ModifierType};
+use gtk4::gdk::Key;
 use gtk4::glib;
 use gtk4::pango::{EllipsizeMode, WrapMode};
 use gtk4::prelude::*;
@@ -111,35 +111,25 @@ impl HelpOverlay {
         }
 
         // Keyboard navigation inside the command palette search entry.
+        // Note: `F1`, `Ctrl+?`, and `Escape` are handled by the window-level capture controller.
         {
             let key_ctrl = EventControllerKey::new();
             key_ctrl.set_propagation_phase(PropagationPhase::Capture);
             let ov = overlay.clone();
-            key_ctrl.connect_key_pressed(move |_, key, _, mods| {
-                let ctrl = mods.contains(ModifierType::CONTROL_MASK);
-                let shift = mods.contains(ModifierType::SHIFT_MASK);
-                let is_help_toggle = key == Key::F1
-                    || (ctrl && key == Key::question)
-                    || (ctrl && shift && key == Key::slash);
-                if key == Key::Escape || is_help_toggle {
-                    ov.close();
-                    return glib::Propagation::Stop;
+            key_ctrl.connect_key_pressed(move |_, key, _, _| match key {
+                Key::Down => {
+                    ov.move_selection(1);
+                    glib::Propagation::Stop
                 }
-                match key {
-                    Key::Down => {
-                        ov.move_selection(1);
-                        glib::Propagation::Stop
-                    }
-                    Key::Up => {
-                        ov.move_selection(-1);
-                        glib::Propagation::Stop
-                    }
-                    Key::Return | Key::KP_Enter => {
-                        ov.activate_selected();
-                        glib::Propagation::Stop
-                    }
-                    _ => glib::Propagation::Proceed,
+                Key::Up => {
+                    ov.move_selection(-1);
+                    glib::Propagation::Stop
                 }
+                Key::Return | Key::KP_Enter => {
+                    ov.activate_selected();
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
             });
             overlay.search_entry.add_controller(key_ctrl);
         }

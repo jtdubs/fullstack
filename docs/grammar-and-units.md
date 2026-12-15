@@ -48,7 +48,7 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
 - **Stack**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `sum`, `mean`/`avg`, `clear`,
   `undo`, `redo` (plus empty Enter = `dup`)
 - **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle),
-  `hex`, `bin`, `oct`, `dec`, `deg`, `rad`
+  `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
 - **Variables**: `'name` (push `Ident`), `store`/`sto`, `load`/`ld`, `vars`, `del` (plus bare name
   recall when not shadowed by a command or unit)
 - **Units**: `to`, `scalar`, `simplify`, `si`

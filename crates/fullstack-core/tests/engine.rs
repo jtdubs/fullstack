@@ -261,7 +261,7 @@ fn angle_modes_deg_and_rad() {
     assert!(calc.status_pills().is_empty());
 
     // Switch to DEG mode.
-    calc.eval_line("deg").unwrap();
+    calc.eval_line("degmode").unwrap();
     assert_eq!(calc.status_pills(), vec!["DEG"]);
 
     calc.eval_line("90 sin").unwrap();
@@ -281,7 +281,7 @@ fn angle_modes_deg_and_rad() {
     assert_approx(calc.top().unwrap(), 1.0f64.sin(), None, 1e-12);
 
     // Switch to GRAD mode (400 gradians = 2π).
-    calc.eval_line("grad").unwrap();
+    calc.eval_line("gradmode").unwrap();
     assert_eq!(calc.status_pills(), vec!["GRAD"]);
 
     calc.eval_line("clear 100 sin").unwrap();
@@ -297,15 +297,29 @@ fn angle_modes_deg_and_rad() {
     assert_approx(calc.top().unwrap(), 50.0, None, 1e-12);
 
     // Switch back to RAD mode.
-    calc.eval_line("rad").unwrap();
+    calc.eval_line("radmode").unwrap();
     assert!(calc.status_pills().is_empty());
 
     calc.eval_line("clear pi 2 / sin").unwrap();
     assert_approx(calc.top().unwrap(), 1.0, None, 1e-12);
 
-    // Explicit `90deg` still overrides RAD mode.
+    // Explicit `90deg` still overrides RAD mode, and bare `deg`/`rad`/`grad` push units.
     calc.eval_line("clear 90deg sin").unwrap();
     assert_approx(calc.top().unwrap(), 1.0, None, 1e-12);
+
+    calc.eval_line("clear 90 deg * sin").unwrap();
+    assert_approx(calc.top().unwrap(), 1.0, None, 1e-12);
+
+    calc.eval_line("clear 180deg rad to").unwrap();
+    assert_approx(
+        calc.top().unwrap(),
+        std::f64::consts::PI,
+        Some("rad"),
+        1e-12,
+    );
+
+    calc.eval_line("clear 90deg grad to").unwrap();
+    assert_approx(calc.top().unwrap(), 100.0, Some("grad"), 1e-12);
 }
 
 #[test]
@@ -362,7 +376,7 @@ fn variables_store_load_recall_vars_del_and_undo() {
 fn additional_math_functions() {
     // atan2 (RAD and DEG, scalars and quantities)
     let mut calc = Calculator::new();
-    calc.eval_line("deg 1 0 atan2").unwrap();
+    calc.eval_line("degmode 1 0 atan2").unwrap();
     assert_approx(calc.top().unwrap(), 90.0, None, 1e-12);
     calc.eval_line("clear 1m 100cm atan2").unwrap();
     assert_approx(calc.top().unwrap(), 45.0, None, 1e-12);
@@ -456,6 +470,250 @@ fn quick_reference_catalog_search() {
     assert!(fullstack_core::search_entries("nonexistent_xyzzy_token").is_empty());
 }
 
+#[test]
+fn affine_temperature_deltas_and_restrictions() {
+    // Attaching degC via `*` works and converts properly.
+    assert_eq!(eval_top(&["20 degC * degF to"]), "68 degF");
+
+    // Subtracting two absolute temperatures produces a linear delta.
+    assert_eq!(eval_top(&["20degC 10degC - K to"]), "10 K");
+    assert_eq!(eval_top(&["20degC 10degC - degF to"]), "18 degF");
+
+    // Linear Kelvin still supports compound units and scaling.
+    assert_eq!(eval_top(&["100J 10K /"]), "10 J/K");
+
+    // Multiplying, dividing, exponentiating, or taking modulo of affine temperatures is rejected.
+    let mut calc = Calculator::new();
+    for bad in [
+        "20degC 2 *",
+        "20degC 2 /",
+        "10degC 50degF /",
+        "32degF 1m /",
+        "20degC 2 ^",
+        "20degC 10degC %",
+        "1 degC /",
+    ] {
+        assert!(
+            matches!(calc.eval_line(bad), Err(CalcError::InvalidOperation(_))),
+            "expected InvalidOperation for `{bad}`"
+        );
+    }
+}
+
+#[test]
+fn bare_unit_simplify_and_sqrt_require_unitary_scale() {
+    assert_eq!(eval_top(&["kg m * s 2 ^ / simplify"]), "N");
+    assert_eq!(eval_top(&["m 2 ^ sqrt"]), "m");
+
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("ft simplify"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("acre sqrt"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+
+    // With a numeric value attached, `acre sqrt` works with full Decimal precision.
+    calc.eval_line("1 acre * sqrt").unwrap();
+    assert_approx(calc.top().unwrap(), 63.61490723407525, Some("m"), 1e-12);
+}
+
+#[test]
+fn bitwise_shift_overflow_and_large_right_shifts() {
+    let mut calc = Calculator::new();
+    // Silent wraparound regression: (1 << 95) << 33 must overflow, not wrap to 0.
+    assert!(matches!(
+        calc.eval_line("1 95 << 33 <<"),
+        Err(CalcError::Overflow)
+    ));
+    assert!(matches!(
+        calc.eval_line("1 96 <<"),
+        Err(CalcError::Overflow)
+    ));
+
+    // Shifting 0 left by any non-negative amount stays 0.
+    assert_eq!(eval_top(&["0 100 <<"]), "0");
+
+    // Right shifts >= 96 or >= 128 saturate cleanly (arithmetic shift).
+    assert_eq!(eval_top(&["1 96 >>"]), "0");
+    assert_eq!(eval_top(&["0 200 >>"]), "0");
+    assert_eq!(eval_top(&["-1 200 >>"]), "-1");
+}
+
+#[test]
+fn formatting_edge_cases() {
+    // Negative zero in Fixed mode must format as "0.00", not "-0.00".
+    let mut calc = Calculator::new();
+    calc.eval_line("-0.001 2 fix").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "0.00");
+
+    // >24-digit integer in HEX must not lose low bits to round_sf(24).
+    calc.eval_line("clear 0x1_0000_0000_0000_0000_0001 hex")
+        .unwrap();
+    assert_eq!(
+        calc.format_value(calc.top().unwrap()).0,
+        "0x1_0000_0000_0000_0000_0001"
+    );
+
+    // Zero in SCI/ENG and negative engineering exponent.
+    calc.eval_line("clear dec 0 sci").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "0");
+    calc.eval_line("clear 0.0012 eng").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1.2e-3");
+}
+
+#[test]
+fn sum_and_mean_validate_single_item_types() {
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("'x sum"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("m mean"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+}
+
+#[test]
+fn undo_redo_restores_modes_and_format() {
+    let mut calc = Calculator::new();
+    calc.eval_line("123.456").unwrap();
+    calc.eval_line("2 fix").unwrap();
+    assert_eq!(calc.format_options().number_format, NumberFormat::Fixed(2));
+
+    calc.undo().unwrap();
+    assert_eq!(calc.format_options().number_format, NumberFormat::Normal);
+    assert_eq!(calc.top().unwrap().to_string(), "123.456");
+
+    calc.redo().unwrap();
+    assert_eq!(calc.format_options().number_format, NumberFormat::Fixed(2));
+
+    calc.eval_line("degmode").unwrap();
+    assert_eq!(calc.angle_mode(), AngleMode::Degrees);
+    calc.undo().unwrap();
+    assert_eq!(calc.angle_mode(), AngleMode::Radians);
+}
+
+#[test]
+fn math_and_stack_edge_cases() {
+    assert_eq!(eval_top(&["4 inv"]), "0.25");
+    assert_eq!(eval_top(&["1 2 over + +"]), "4");
+    assert_eq!(eval_top(&["1 2 3 rot"]), "1");
+    assert_eq!(eval_top(&["-2.3 floor"]), "-3");
+    assert_eq!(eval_top(&["2.3 ceil"]), "3");
+    assert_eq!(eval_top(&["2.6 round"]), "3");
+    assert_eq!(eval_top(&["1e3Hz kHz to"]), "1 kHz");
+
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("0 0 /"),
+        Err(CalcError::DivisionByZero)
+    ));
+    assert!(matches!(
+        calc.eval_line("0 -1 ^"),
+        Err(CalcError::DivisionByZero)
+    ));
+    assert!(matches!(
+        calc.eval_line("0 ln"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("-1 log10"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("0 log2"),
+        Err(CalcError::MathDomainError(_))
+    ));
+}
+
+#[test]
+fn catalog_matches_lexer_and_registry() {
+    use fullstack_core::ReferenceKind;
+    use fullstack_core::lexer::{Token, tokenize};
+    use fullstack_core::units::registry;
+
+    for entry in fullstack_core::all_entries() {
+        match entry.kind {
+            ReferenceKind::Command | ReferenceKind::Constant => {
+                // Skip non-token syntax descriptions like `'name`, `help [q]`, `0xff`.
+                if entry.name.contains(' ')
+                    || entry.name.starts_with('\'')
+                    || entry.name.starts_with("0x")
+                    || entry.name.starts_with("help")
+                {
+                    continue;
+                }
+                let toks = tokenize(entry.name).unwrap_or_else(|e| {
+                    panic!("catalog command `{}` failed to lex: {e}", entry.name)
+                });
+                assert!(
+                    matches!(toks.as_slice(), [Token::Command(_)]),
+                    "catalog command `{}` did not lex as Command: {toks:?}",
+                    entry.name
+                );
+                for alias in entry
+                    .aliases
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                {
+                    if alias.contains(' ') || alias.starts_with("0b") || alias.starts_with("0o") {
+                        continue;
+                    }
+                    let atoks = tokenize(alias).unwrap_or_else(|e| {
+                        panic!(
+                            "catalog alias `{alias}` for `{}` failed to lex: {e}",
+                            entry.name
+                        )
+                    });
+                    assert!(
+                        matches!(atoks.as_slice(), [Token::Command(_)]),
+                        "catalog alias `{alias}` did not lex as Command: {atoks:?}"
+                    );
+                }
+            }
+            ReferenceKind::Unit => {
+                assert!(
+                    registry::lookup(entry.name).is_some(),
+                    "catalog unit `{}` missing from registry",
+                    entry.name
+                );
+                for alias in entry
+                    .aliases
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                {
+                    assert!(
+                        registry::lookup(alias).is_some(),
+                        "catalog unit alias `{alias}` for `{}` missing from registry",
+                        entry.name
+                    );
+                }
+            }
+            ReferenceKind::Shortcut => {}
+        }
+    }
+}
+
+#[test]
+fn parses_help_commands_consistently() {
+    assert_eq!(fullstack_core::parse_help_command("help"), Some(""));
+    assert_eq!(fullstack_core::parse_help_command("  HELP  "), Some(""));
+    assert_eq!(fullstack_core::parse_help_command("?"), Some(""));
+    assert_eq!(fullstack_core::parse_help_command("help sin"), Some("sin"));
+    assert_eq!(
+        fullstack_core::parse_help_command("help   temperature celsius"),
+        Some("temperature celsius")
+    );
+    assert_eq!(fullstack_core::parse_help_command("helper"), None);
+    assert_eq!(fullstack_core::parse_help_command("5 3 +"), None);
+}
+
 proptest! {
     #[test]
     fn length_conversion_roundtrip(val in -1_000_000i64..1_000_000i64) {
@@ -482,5 +740,34 @@ proptest! {
         calc.eval_line(&format!("{b} +")).unwrap();
         calc.undo().unwrap();
         prop_assert_eq!(calc.stack(), before.as_slice());
+    }
+
+    #[test]
+    fn failed_line_never_mutates_state(
+        a in -1000i64..1000,
+        b in -1000i64..1000,
+    ) {
+        let mut calc = Calculator::new();
+        calc.eval_line(&format!("{a}")).unwrap();
+        let before = calc.export_state();
+        let res = calc.eval_line(&format!("{b} + degmode 1 'tmp sto bogus_token"));
+        prop_assert!(res.is_err());
+        prop_assert_eq!(calc.export_state(), before);
+    }
+
+    #[test]
+    fn unit_mul_div_cancels_cleanly(
+        a in -10_000i64..10_000,
+        b in prop_oneof![-10_000i64..0, 1i64..10_000],
+    ) {
+        let mut calc = Calculator::new();
+        calc.eval_line(&format!("{a}m {b}s * {b}s /")).unwrap();
+        if let Some(Value::Quantity(res, u)) = calc.top() {
+            prop_assert_eq!(u.to_string(), "m");
+            let diff = (*res - Decimal::from(a)).abs();
+            prop_assert!(diff < Decimal::new(1, 10), "drift: {diff}");
+        } else {
+            prop_assert!(false, "expected Quantity");
+        }
     }
 }

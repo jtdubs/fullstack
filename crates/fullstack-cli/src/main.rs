@@ -2,7 +2,9 @@ use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
-use fullstack_core::{AngleMode, Calculator, FormatOptions, Value, search_entries};
+use fullstack_core::{
+    AngleMode, Calculator, FormatOptions, Value, parse_help_command, search_entries,
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -60,8 +62,8 @@ where
                     .ok_or_else(|| format!("missing expression after '{arg}'"))?;
                 expressions.push(expr.as_ref().to_string());
             }
-            _ if arg.starts_with("--eval=") => {
-                expressions.push(arg.trim_start_matches("--eval=").to_string());
+            _ if let Some(expr) = arg.strip_prefix("--eval=") => {
+                expressions.push(expr.to_string());
             }
             _ if arg.starts_with('-') && arg.len() > 1 && !looks_like_number(arg) => {
                 return Err(format!("unknown option '{arg}' (try --help)"));
@@ -299,16 +301,6 @@ fn run_repl<R: BufRead, W: Write, E: Write>(
             }
         }
     }
-}
-
-fn parse_help_command(input: &str) -> Option<&str> {
-    if input == "help" || input == "?" {
-        return Some("");
-    }
-    if let Some(rest) = input.strip_prefix("help ") {
-        return Some(rest.trim());
-    }
-    None
 }
 
 fn main() -> ExitCode {

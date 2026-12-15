@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use crate::units::registry;
+
 /// Category of an item in the quick-reference catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceKind {
@@ -511,7 +513,7 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Modes",
-        "rad",
+        "radmode",
         "",
         "",
         "Radians mode for bare trig scalars",
@@ -519,7 +521,7 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Modes",
-        "deg",
+        "degmode",
         "",
         "",
         "Degrees mode for bare trig scalars",
@@ -527,7 +529,7 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Modes",
-        "grad",
+        "gradmode",
         "",
         "",
         "Gradians mode for bare trig scalars",
@@ -990,7 +992,7 @@ pub const CATALOG: &[ReferenceEntry] = &[
         "rad",
         "radian, radians",
         "SI base",
-        "Radian (also angle mode command)",
+        "Radian",
     ),
     entry(
         ReferenceKind::Unit,
@@ -998,7 +1000,7 @@ pub const CATALOG: &[ReferenceEntry] = &[
         "deg",
         "degree, degrees",
         "pi/180 rad",
-        "Degree (glued e.g. `90deg`, or angle mode)",
+        "Degree",
     ),
     entry(
         ReferenceKind::Unit,
@@ -1299,6 +1301,21 @@ pub const CATALOG: &[ReferenceEntry] = &[
     ),
 ];
 
+/// Parse a `help` / `?` command, returning the optional trimmed search query.
+pub fn parse_help_command(input: &str) -> Option<&str> {
+    let trimmed = input.trim();
+    if trimmed == "?" || trimmed.eq_ignore_ascii_case("help") {
+        return Some("");
+    }
+    if trimmed.len() > 4 && trimmed[..4].eq_ignore_ascii_case("help") {
+        let rest = &trimmed[4..];
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
 /// Return all entries in the quick-reference catalog.
 pub fn all_entries() -> &'static [ReferenceEntry] {
     CATALOG
@@ -1390,6 +1407,9 @@ pub fn complete_prefix(prefix: &str, vars: &[&str]) -> Vec<String> {
     if let Some((num_part, unit_part)) = split_glued_unit_prefix(prefix) {
         let unit_lc = unit_part.to_ascii_lowercase();
         let mut best: BTreeMap<String, u8> = BTreeMap::new();
+        for name in registry::all_unit_names() {
+            collect_token_matches(name, unit_part, &unit_lc, &mut best);
+        }
         for item in CATALOG.iter().filter(|e| e.kind == ReferenceKind::Unit) {
             collect_token_matches(item.name, unit_part, &unit_lc, &mut best);
             for alias in item.aliases.split(',').map(str::trim) {
@@ -1415,6 +1435,9 @@ pub fn complete_prefix(prefix: &str, vars: &[&str]) -> Vec<String> {
 
     for &v in vars {
         collect_token_matches(v, prefix, &prefix_lc, &mut best);
+    }
+    for name in registry::all_unit_names() {
+        collect_token_matches(name, prefix, &prefix_lc, &mut best);
     }
     for item in CATALOG.iter().filter(|e| e.kind != ReferenceKind::Shortcut) {
         collect_token_matches(item.name, prefix, &prefix_lc, &mut best);
@@ -1461,13 +1484,17 @@ fn collect_token_matches(
 }
 
 fn split_glued_unit_prefix(token: &str) -> Option<(&str, &str)> {
-    // Exclude radix literals like 0xff, 0b101, 0o755.
-    if token.starts_with("0x")
-        || token.starts_with("0X")
-        || token.starts_with("0b")
-        || token.starts_with("0B")
-        || token.starts_with("0o")
-        || token.starts_with("0O")
+    // Exclude radix literals like 0xff, -0xff, 0b101, 0o755.
+    let unsigned = token
+        .strip_prefix('-')
+        .or_else(|| token.strip_prefix('+'))
+        .unwrap_or(token);
+    if unsigned.starts_with("0x")
+        || unsigned.starts_with("0X")
+        || unsigned.starts_with("0b")
+        || unsigned.starts_with("0B")
+        || unsigned.starts_with("0o")
+        || unsigned.starts_with("0O")
     {
         return None;
     }
@@ -1495,8 +1522,33 @@ fn split_glued_unit_prefix(token: &str) -> Option<(&str, &str)> {
     if !saw_digit || i >= bytes.len() {
         return None;
     }
+
+    // Optional scientific exponent (`e`/`E` + optional sign + >=1 digit) before unit suffix.
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let mut j = i + 1;
+        if j < bytes.len() && (bytes[j] == b'+' || bytes[j] == b'-') {
+            j += 1;
+        }
+        let mut exp_digits = false;
+        while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
+            if bytes[j].is_ascii_digit() {
+                exp_digits = true;
+            }
+            j += 1;
+        }
+        if exp_digits {
+            i = j;
+        }
+    }
+
+    if i >= bytes.len() {
+        return None;
+    }
+
     let unit_part = &token[i..];
-    if unit_part.chars().all(|c| c.is_ascii_alphabetic()) {
+    let mut chars = unit_part.chars();
+    let first = chars.next()?;
+    if first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric()) {
         Some((&token[..i], unit_part))
     } else {
         None

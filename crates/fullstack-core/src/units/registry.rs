@@ -15,6 +15,10 @@ pub fn lookup(name: &str) -> Option<UnitExpr> {
     registry().by_name.get(name).cloned()
 }
 
+pub fn all_unit_names() -> impl Iterator<Item = &'static str> {
+    registry().by_name.keys().map(String::as_str)
+}
+
 pub fn canonical_si_unit(dim: Dimension) -> Option<(&'static str, Dimension, bool)> {
     match dim {
         Dimension::LENGTH => Some(("m", dim, true)),

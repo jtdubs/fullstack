@@ -212,6 +212,13 @@ pub struct UnitExpr {
 }
 
 impl UnitExpr {
+    pub fn is_affine_temp(&self) -> bool {
+        matches!(
+            self.temp_scale,
+            Some(TempScale::Celsius | TempScale::Fahrenheit)
+        )
+    }
+
     pub fn from_si_base(dim: Dimension) -> Self {
         let temp_scale = if dim == Dimension::TEMPERATURE {
             Some(TempScale::Kelvin)
@@ -297,9 +304,9 @@ impl UnitExpr {
             if let Some(existing) = terms.iter_mut().find(|t| t.base_dim == rterm.base_dim) {
                 // Convert rterm into existing's scale before adding exponents,
                 // keeping numerator and denominator separate to avoid premature rounding.
-                let abs_exp = signed_exp.unsigned_abs() as i8;
-                let r_pow = decimal_powi(rterm.base_scale, abs_exp)?;
-                let e_pow = decimal_powi(existing.base_scale, abs_exp)?;
+                let abs_exp = i32::from(signed_exp.unsigned_abs());
+                let r_pow = decimal_powu(rterm.base_scale, abs_exp as u32)?;
+                let e_pow = decimal_powu(existing.base_scale, abs_exp as u32)?;
                 if signed_exp > 0 {
                     num_factor = num_factor.checked_mul(r_pow).ok_or(CalcError::Overflow)?;
                     den_factor = den_factor.checked_mul(e_pow).ok_or(CalcError::Overflow)?;
@@ -398,9 +405,8 @@ impl UnitExpr {
             ));
         }
 
-        // Otherwise convert to SI base units first.
-        let scale_f64 = self.scale.to_f64().ok_or(CalcError::Overflow)?;
-        let sqrt_scale = Decimal::from_f64(scale_f64.sqrt()).ok_or(CalcError::Overflow)?;
+        // Otherwise convert to SI base units first using full Decimal precision.
+        let sqrt_scale = self.scale.sqrt().ok_or(CalcError::Overflow)?;
         Ok((sqrt_scale, Self::from_si_base(new_dim)))
     }
 
@@ -408,7 +414,7 @@ impl UnitExpr {
     /// SI prefix) when one exists for `self.dim`, otherwise into SI base units.
     pub fn simplify_quantity(&self, value: Decimal) -> Result<(Decimal, Self), CalcError> {
         if let Some(ts) = self.temp_scale {
-            // Keep pure temperatures in Kelvin only if requested via `si`; `simplify` keeps `degC`/`K` readable.
+            // Pure temperatures convert to Kelvin when simplified through this helper.
             let k = ts.to_kelvin(value)?;
             let target = Self::from_si_base(Dimension::TEMPERATURE);
             return Ok((k, target));
@@ -513,15 +519,19 @@ fn compute_terms_scale(terms: &[UnitTerm]) -> Result<Decimal, CalcError> {
     Ok(scale)
 }
 
+fn decimal_powu(base: Decimal, exp: u32) -> Result<Decimal, CalcError> {
+    let mut acc = Decimal::ONE;
+    for _ in 0..exp {
+        acc = acc.checked_mul(base).ok_or(CalcError::Overflow)?;
+    }
+    Ok(acc)
+}
+
 pub fn decimal_powi(base: Decimal, exp: i8) -> Result<Decimal, CalcError> {
     if exp == 0 {
         return Ok(Decimal::ONE);
     }
-    let abs = exp.unsigned_abs();
-    let mut acc = Decimal::ONE;
-    for _ in 0..abs {
-        acc = acc.checked_mul(base).ok_or(CalcError::Overflow)?;
-    }
+    let acc = decimal_powu(base, u32::from(exp.unsigned_abs()))?;
     if exp < 0 {
         if acc.is_zero() {
             return Err(CalcError::DivisionByZero);

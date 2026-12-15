@@ -1,0 +1,245 @@
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use fullstack_core::{Calculator, Value};
+use gtk4::gdk::{self, Rectangle};
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Adjustment, Align, Box as GtkBox, Button, GestureClick, Label, Orientation, Popover, Separator,
+};
+
+use crate::mode_bar::{ModeAction, ModeBar, format_value_inline};
+
+pub fn schedule_scroll_to_bottom(
+    vadj: &Adjustment,
+    pinned: &Rc<Cell<bool>>,
+    adjusting: &Rc<Cell<bool>>,
+    scroll_pending: &Rc<Cell<bool>>,
+) {
+    if scroll_pending.replace(true) {
+        return;
+    }
+    let vadj = vadj.clone();
+    let pinned = Rc::clone(pinned);
+    let adjusting = Rc::clone(adjusting);
+    let pending = Rc::clone(scroll_pending);
+    glib::idle_add_local_once(move || {
+        pending.set(false);
+        if !pinned.get() {
+            return;
+        }
+        let target = (vadj.upper() - vadj.page_size()).max(0.0);
+        if (vadj.value() - target).abs() > 0.5 {
+            adjusting.set(true);
+            vadj.set_value(target);
+            adjusting.set(false);
+        }
+    });
+}
+
+pub fn refresh_stack(
+    calc: &Calculator,
+    stack_box: &GtkBox,
+    mode_bar: &ModeBar,
+    on_action: &Rc<dyn Fn(ModeAction)>,
+) {
+    while let Some(child) = stack_box.first_child() {
+        stack_box.remove(&child);
+    }
+
+    let items = calc.stack();
+    let len = items.len();
+    for (idx, value) in items.iter().enumerate() {
+        let level = len - idx;
+        let row = build_stack_row(calc, level, value, level == 1, mode_bar, on_action);
+        stack_box.append(&row);
+    }
+}
+
+fn build_stack_row(
+    calc: &Calculator,
+    level: usize,
+    value: &Value,
+    is_tos: bool,
+    mode_bar: &ModeBar,
+    on_action: &Rc<dyn Fn(ModeAction)>,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    row.add_css_class("stack-row");
+    if is_tos {
+        row.add_css_class("tos-row");
+    }
+
+    let index_label = Label::new(Some(&format!("{level}:")));
+    index_label.add_css_class("stack-index");
+    index_label.set_xalign(1.0);
+    row.append(&index_label);
+
+    let value_box = GtkBox::new(Orientation::Horizontal, 0);
+    value_box.set_hexpand(true);
+    value_box.set_halign(Align::End);
+
+    if let Value::Ident(name) = value {
+        let ident = Label::new(Some(&format!("'{name}")));
+        ident.add_css_class("stack-ident");
+        value_box.append(&ident);
+    } else {
+        let (num_str, unit_str) = calc.format_value(value);
+        match (num_str.is_empty(), unit_str) {
+            (false, None) => {
+                let num = Label::new(Some(&num_str));
+                num.add_css_class("stack-number");
+                value_box.append(&num);
+            }
+            (false, Some(u)) => {
+                let num = Label::new(Some(&num_str));
+                num.add_css_class("stack-number");
+                let unit = Label::new(Some(&u));
+                unit.add_css_class("stack-unit");
+                value_box.append(&num);
+                value_box.append(&unit);
+            }
+            (true, Some(u)) => {
+                let unit = Label::new(Some(&u));
+                unit.add_css_class("stack-pure-unit");
+                value_box.append(&unit);
+            }
+            (true, None) => {}
+        }
+    }
+
+    row.append(&value_box);
+
+    let raw_text = value.to_string();
+    let formatted_text = format_value_inline(calc, value);
+
+    // Left-click copies raw pasteable value with brief visual feedback.
+    {
+        let copy_text = raw_text.clone();
+        let row_ref = row.clone();
+        let bar = mode_bar.clone();
+        let click = GestureClick::new();
+        click.set_button(1);
+        click.connect_released(move |_, _, _, _| {
+            copy_to_clipboard(&copy_text);
+            bar.show_copied();
+            flash_copied_row(&row_ref);
+        });
+        row.add_controller(click);
+    }
+
+    // Right-click opens a compact context menu for copy / pick / drop.
+    {
+        let row_ref = row.clone();
+        let bar = mode_bar.clone();
+        let cb = Rc::clone(on_action);
+        let rclick = GestureClick::new();
+        rclick.set_button(3);
+        rclick.connect_pressed(move |_, _, x, y| {
+            let pop = Popover::new();
+            pop.add_css_class("mode-popover");
+            pop.set_has_arrow(false);
+            pop.set_parent(&row_ref);
+            pop.set_pointing_to(Some(&Rectangle::new(x as i32, y as i32, 1, 1)));
+
+            let menu = GtkBox::new(Orientation::Vertical, 2);
+
+            let copy_raw_btn = build_context_item("Copy value");
+            {
+                let text = raw_text.clone();
+                let bar = bar.clone();
+                let row_f = row_ref.clone();
+                let p = pop.clone();
+                copy_raw_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    copy_to_clipboard(&text);
+                    bar.show_copied();
+                    flash_copied_row(&row_f);
+                });
+            }
+            menu.append(&copy_raw_btn);
+
+            if formatted_text != raw_text {
+                let copy_fmt_btn = build_context_item("Copy formatted");
+                let text = formatted_text.clone();
+                let bar = bar.clone();
+                let row_f = row_ref.clone();
+                let p = pop.clone();
+                copy_fmt_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    copy_to_clipboard(&text);
+                    bar.show_copied();
+                    flash_copied_row(&row_f);
+                });
+                menu.append(&copy_fmt_btn);
+            }
+
+            menu.append(&Separator::new(Orientation::Horizontal));
+
+            let pick_btn = build_context_item("Pick to top");
+            {
+                let cb = Rc::clone(&cb);
+                let p = pop.clone();
+                pick_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    let cb = Rc::clone(&cb);
+                    glib::idle_add_local_once(move || {
+                        cb(ModeAction::EvalCommand(format!("{level} pick")));
+                    });
+                });
+            }
+            menu.append(&pick_btn);
+
+            if is_tos {
+                let drop_btn = build_context_item("Drop");
+                let cb = Rc::clone(&cb);
+                let p = pop.clone();
+                drop_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    let cb = Rc::clone(&cb);
+                    glib::idle_add_local_once(move || {
+                        cb(ModeAction::EvalCommand("drop".to_string()));
+                    });
+                });
+                menu.append(&drop_btn);
+            }
+
+            pop.set_child(Some(&menu));
+            pop.connect_closed(|p| {
+                let p = p.clone();
+                glib::idle_add_local_once(move || {
+                    p.unparent();
+                });
+            });
+            pop.popup();
+        });
+        row.add_controller(rclick);
+    }
+
+    row
+}
+
+fn build_context_item(label: &str) -> Button {
+    let lbl = Label::new(Some(label));
+    lbl.set_halign(Align::Start);
+    let btn = Button::builder().focus_on_click(false).child(&lbl).build();
+    btn.add_css_class("flat");
+    btn.add_css_class("mode-menu-item");
+    btn
+}
+
+fn flash_copied_row(row: &GtkBox) {
+    row.add_css_class("stack-row-copied");
+    let row_ref = row.clone();
+    glib::timeout_add_local_once(Duration::from_millis(220), move || {
+        row_ref.remove_css_class("stack-row-copied");
+    });
+}
+
+pub fn copy_to_clipboard(text: &str) {
+    if let Some(display) = gdk::Display::default() {
+        display.clipboard().set_text(text);
+    }
+}

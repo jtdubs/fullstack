@@ -10,7 +10,7 @@ with no touchscreen button pad.
 
 Core capabilities:
 - **Multi-word line evaluation** (`5 3 + 2 *` + Enter → `16`), with atomic rollback on error.
-- **First-class units** using a pure 3-type stack model (`Scalar`, `Quantity`, `Unit`), `*`/`/`
+- **First-class units** using a pure 4-type stack model (`Scalar`, `Quantity`, `Unit`, `Ident`), `*`/`/`
   unit attachment, optional glued literals (`3ft`), postfix `to` conversion, `scalar` stripping,
   and `simplify` / `si` canonicalization.
 

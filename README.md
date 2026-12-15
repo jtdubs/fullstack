@@ -29,7 +29,7 @@
   - `20degC degF to` → `68 degF`
   - `scalar` strips units back to a bare number
   - `9.81 'g store` binds variables for bare recall (`g`) or explicit `load`
-- **Programmer & scientific modes** — `rad`/`deg`/`grad` angle modes, `dec`/`hex`/`bin`/`oct` bases with radix literals (`0xff`, `0b1010_0101`, `0o755`) and bitwise ops, plus `norm`/`fix`/`sci`/`eng` formatting.
+- **Programmer & scientific modes** — `radmode`/`degmode`/`gradmode` angle modes, `dec`/`hex`/`bin`/`oct` bases with radix literals (`0xff`, `0b1010_0101`, `0o755`) and bitwise ops, plus `norm`/`fix`/`sci`/`eng` formatting.
 - **Pure core + zero-GTK CLI (`fscalc`)** — All math, lexing, unit algebra, and undo/redo history live in 100% pure Rust (`fullstack-core`), with a headless `fscalc` binary for scripts, pipes, and REPL use. Strictly offline and instant-start.
 
 ---

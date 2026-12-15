@@ -1,26 +1,29 @@
 mod config;
 mod help_overlay;
+mod input;
+mod kdl;
 mod mode_bar;
 mod session;
+mod stack_view;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::rc::Rc;
-use std::time::Duration;
 
 use config::Config;
-use fullstack_core::{CalcError, Calculator, Value, complete_prefix};
-use gtk4::gdk::{self, Key, ModifierType, Rectangle};
+use fullstack_core::{CalcError, Calculator, parse_help_command};
+use gtk4::gdk::{self, Key, ModifierType};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, Entry,
-    EventControllerKey, GestureClick, Label, Orientation, Overlay, PolicyType, Popover,
-    PropagationPhase, ScrolledWindow, Separator, Settings,
+    Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
+    Label, Orientation, Overlay, PolicyType, PropagationPhase, ScrolledWindow, Settings,
 };
 use help_overlay::HelpOverlay;
+use input::{TabCompletion, apply_tab_completion, instant_op_for_key};
 use mode_bar::{ModeAction, ModeBar, format_value_inline};
 use session::PersistedSession;
+use stack_view::{copy_to_clipboard, refresh_stack, schedule_scroll_to_bottom};
 
 const APP_ID: &str = "io.github.jtdubs.fullstack";
 
@@ -126,12 +129,6 @@ impl AppState {
     }
 }
 
-struct TabCompletion {
-    token_start: usize,
-    candidates: Vec<String>,
-    index: usize,
-}
-
 #[derive(Clone)]
 struct UiHandles {
     stack_box: GtkBox,
@@ -190,7 +187,13 @@ fn main() -> glib::ExitCode {
     {
         let cfg = Rc::clone(&cfg);
         let cfg_warning = Rc::clone(&cfg_warning);
-        app.connect_activate(move |app| build_ui(app, &cfg, cfg_warning.as_deref()));
+        app.connect_activate(move |app| {
+            if let Some(win) = app.active_window() {
+                win.present();
+                return;
+            }
+            build_ui(app, &cfg, cfg_warning.as_deref());
+        });
     }
     app.run()
 }
@@ -350,11 +353,15 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     let help_overlay = HelpOverlay::new(&entry);
 
     // Deferred dispatcher so ModeBar and stack-row popovers can trigger actions cleanly.
+    // Use a Weak reference inside `on_action` so `action_slot` -> closure -> `ui` -> `on_action`
+    // does not form a strong reference cycle.
     let action_slot: ActionSlot = Rc::new(RefCell::new(None));
     let on_action: Rc<dyn Fn(ModeAction)> = {
-        let slot = Rc::clone(&action_slot);
+        let weak_slot = Rc::downgrade(&action_slot);
         Rc::new(move |action| {
-            if let Some(ref handler) = *slot.borrow() {
+            if let Some(slot) = weak_slot.upgrade()
+                && let Some(ref handler) = *slot.borrow()
+            {
                 handler(action);
             }
         })
@@ -440,13 +447,15 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         }));
     }
 
-    // Save session (including window geometry) on close.
+    // Save session (including window geometry) and release action_slot on close.
     {
         let state = Rc::clone(&state);
+        let slot = Rc::clone(&action_slot);
         window.connect_close_request(move |win| {
             let w = win.width();
             let h = win.height();
             state.borrow().save_if_enabled(Some(w), Some(h));
+            *slot.borrow_mut() = None;
             glib::Propagation::Proceed
         });
     }
@@ -647,12 +656,12 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                     handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
-                Key::z if ctrl => {
+                Key::z | Key::Z if ctrl => {
                     let res = state.borrow_mut().calc.undo();
                     handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
-                Key::y if ctrl => {
+                Key::y | Key::Y if ctrl => {
                     let res = state.borrow_mut().calc.redo();
                     handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
@@ -712,47 +721,6 @@ fn handle_stack_action(
     }
 }
 
-fn parse_help_command(input: &str) -> Option<&str> {
-    let trimmed = input.trim();
-    if trimmed.eq_ignore_ascii_case("help") {
-        return Some("");
-    }
-    if trimmed.len() > 4 && trimmed[..4].eq_ignore_ascii_case("help") {
-        let rest = &trimmed[4..];
-        if rest.starts_with(char::is_whitespace) {
-            return Some(rest.trim());
-        }
-    }
-    None
-}
-
-fn schedule_scroll_to_bottom(
-    vadj: &Adjustment,
-    pinned: &Rc<Cell<bool>>,
-    adjusting: &Rc<Cell<bool>>,
-    scroll_pending: &Rc<Cell<bool>>,
-) {
-    if scroll_pending.replace(true) {
-        return;
-    }
-    let vadj = vadj.clone();
-    let pinned = Rc::clone(pinned);
-    let adjusting = Rc::clone(adjusting);
-    let pending = Rc::clone(scroll_pending);
-    glib::idle_add_local_once(move || {
-        pending.set(false);
-        if !pinned.get() {
-            return;
-        }
-        let target = (vadj.upper() - vadj.page_size()).max(0.0);
-        if (vadj.value() - target).abs() > 0.5 {
-            adjusting.set(true);
-            vadj.set_value(target);
-            adjusting.set(false);
-        }
-    });
-}
-
 fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
     calc.vars()
         .iter()
@@ -760,342 +728,37 @@ fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
         .collect()
 }
 
-fn apply_tab_completion(
-    entry: &Entry,
-    current: &str,
-    vars: &[&str],
-    reverse: bool,
-    tab_state: &Rc<RefCell<Option<TabCompletion>>>,
-    completing: &Rc<Cell<bool>>,
-) {
-    let mut state = tab_state.borrow_mut();
-    let replacement = if let Some(ref mut comp) = *state {
-        if comp.candidates.is_empty() {
-            return;
-        }
-        let len = comp.candidates.len();
-        comp.index = if reverse {
-            (comp.index + len - 1) % len
-        } else {
-            (comp.index + 1) % len
-        };
-        Some((comp.token_start, comp.candidates[comp.index].clone()))
-    } else {
-        // Extract trailing non-whitespace token.
-        let token_start = current
-            .rfind(char::is_whitespace)
-            .map(|i| i + current[i..].chars().next().map_or(1, char::len_utf8))
-            .unwrap_or(0);
-        let prefix = &current[token_start..];
-        let candidates = complete_prefix(prefix, vars);
-        if candidates.is_empty() {
-            None
-        } else {
-            let first = candidates[0].clone();
-            *state = Some(TabCompletion {
-                token_start,
-                candidates,
-                index: 0,
-            });
-            Some((token_start, first))
-        }
-    };
-    drop(state);
-
-    if let Some((start, candidate)) = replacement {
-        let mut next = String::with_capacity(start + candidate.len());
-        next.push_str(&current[..start]);
-        next.push_str(&candidate);
-        completing.set(true);
-        entry.set_text(&next);
-        entry.set_position(-1);
-        completing.set(false);
-    }
-}
-
-fn refresh_stack(
-    calc: &Calculator,
-    stack_box: &GtkBox,
-    mode_bar: &ModeBar,
-    on_action: &Rc<dyn Fn(ModeAction)>,
-) {
-    while let Some(child) = stack_box.first_child() {
-        stack_box.remove(&child);
-    }
-
-    let items = calc.stack();
-    let len = items.len();
-    for (idx, value) in items.iter().enumerate() {
-        let level = len - idx;
-        let row = build_stack_row(calc, level, value, level == 1, mode_bar, on_action);
-        stack_box.append(&row);
-    }
-}
-
-fn build_stack_row(
-    calc: &Calculator,
-    level: usize,
-    value: &Value,
-    is_tos: bool,
-    mode_bar: &ModeBar,
-    on_action: &Rc<dyn Fn(ModeAction)>,
-) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 8);
-    row.add_css_class("stack-row");
-    if is_tos {
-        row.add_css_class("tos-row");
-    }
-
-    let index_label = Label::new(Some(&format!("{level}:")));
-    index_label.add_css_class("stack-index");
-    index_label.set_xalign(1.0);
-    row.append(&index_label);
-
-    let value_box = GtkBox::new(Orientation::Horizontal, 0);
-    value_box.set_hexpand(true);
-    value_box.set_halign(Align::End);
-
-    if let Value::Ident(name) = value {
-        let ident = Label::new(Some(&format!("'{name}")));
-        ident.add_css_class("stack-ident");
-        value_box.append(&ident);
-    } else {
-        let (num_str, unit_str) = calc.format_value(value);
-        match (num_str.is_empty(), unit_str) {
-            (false, None) => {
-                let num = Label::new(Some(&num_str));
-                num.add_css_class("stack-number");
-                value_box.append(&num);
-            }
-            (false, Some(u)) => {
-                let num = Label::new(Some(&num_str));
-                num.add_css_class("stack-number");
-                let unit = Label::new(Some(&u));
-                unit.add_css_class("stack-unit");
-                value_box.append(&num);
-                value_box.append(&unit);
-            }
-            (true, Some(u)) => {
-                let unit = Label::new(Some(&u));
-                unit.add_css_class("stack-pure-unit");
-                value_box.append(&unit);
-            }
-            (true, None) => {}
-        }
-    }
-
-    row.append(&value_box);
-
-    let raw_text = value.to_string();
-    let formatted_text = format_value_inline(calc, value);
-
-    // Left-click copies raw pasteable value with brief visual feedback.
-    {
-        let copy_text = raw_text.clone();
-        let row_ref = row.clone();
-        let bar = mode_bar.clone();
-        let click = GestureClick::new();
-        click.set_button(1);
-        click.connect_released(move |_, _, _, _| {
-            copy_to_clipboard(&copy_text);
-            bar.show_copied();
-            flash_copied_row(&row_ref);
-        });
-        row.add_controller(click);
-    }
-
-    // Right-click opens a compact context menu for copy / pick / drop.
-    {
-        let row_ref = row.clone();
-        let bar = mode_bar.clone();
-        let cb = Rc::clone(on_action);
-        let rclick = GestureClick::new();
-        rclick.set_button(3);
-        rclick.connect_pressed(move |_, _, x, y| {
-            let pop = Popover::new();
-            pop.add_css_class("mode-popover");
-            pop.set_has_arrow(false);
-            pop.set_parent(&row_ref);
-            pop.set_pointing_to(Some(&Rectangle::new(x as i32, y as i32, 1, 1)));
-
-            let menu = GtkBox::new(Orientation::Vertical, 2);
-
-            let copy_raw_btn = build_context_item("Copy value");
-            {
-                let text = raw_text.clone();
-                let bar = bar.clone();
-                let row_f = row_ref.clone();
-                let p = pop.clone();
-                copy_raw_btn.connect_clicked(move |_| {
-                    p.popdown();
-                    copy_to_clipboard(&text);
-                    bar.show_copied();
-                    flash_copied_row(&row_f);
-                });
-            }
-            menu.append(&copy_raw_btn);
-
-            if formatted_text != raw_text {
-                let copy_fmt_btn = build_context_item("Copy formatted");
-                let text = formatted_text.clone();
-                let bar = bar.clone();
-                let row_f = row_ref.clone();
-                let p = pop.clone();
-                copy_fmt_btn.connect_clicked(move |_| {
-                    p.popdown();
-                    copy_to_clipboard(&text);
-                    bar.show_copied();
-                    flash_copied_row(&row_f);
-                });
-                menu.append(&copy_fmt_btn);
-            }
-
-            menu.append(&Separator::new(Orientation::Horizontal));
-
-            let pick_btn = build_context_item("Pick to top");
-            {
-                let cb = Rc::clone(&cb);
-                let p = pop.clone();
-                pick_btn.connect_clicked(move |_| {
-                    p.popdown();
-                    let cb = Rc::clone(&cb);
-                    glib::idle_add_local_once(move || {
-                        cb(ModeAction::EvalCommand(format!("{level} pick")));
-                    });
-                });
-            }
-            menu.append(&pick_btn);
-
-            if is_tos {
-                let drop_btn = build_context_item("Drop");
-                let cb = Rc::clone(&cb);
-                let p = pop.clone();
-                drop_btn.connect_clicked(move |_| {
-                    p.popdown();
-                    let cb = Rc::clone(&cb);
-                    glib::idle_add_local_once(move || {
-                        cb(ModeAction::EvalCommand("drop".to_string()));
-                    });
-                });
-                menu.append(&drop_btn);
-            }
-
-            pop.set_child(Some(&menu));
-            pop.connect_closed(|p| {
-                let p = p.clone();
-                glib::idle_add_local_once(move || {
-                    p.unparent();
-                });
-            });
-            pop.popup();
-        });
-        row.add_controller(rclick);
-    }
-
-    row
-}
-
-fn build_context_item(label: &str) -> Button {
-    let lbl = Label::new(Some(label));
-    lbl.set_halign(Align::Start);
-    let btn = Button::builder().focus_on_click(false).child(&lbl).build();
-    btn.add_css_class("flat");
-    btn.add_css_class("mode-menu-item");
-    btn
-}
-
-fn flash_copied_row(row: &GtkBox) {
-    row.add_css_class("stack-row-copied");
-    let row_ref = row.clone();
-    glib::timeout_add_local_once(Duration::from_millis(220), move || {
-        row_ref.remove_css_class("stack-row-copied");
-    });
-}
-
-fn copy_to_clipboard(text: &str) {
-    if let Some(display) = gdk::Display::default() {
-        display.clipboard().set_text(text);
-    }
-}
-
-/// Returns the operator string to execute immediately for a space-gated instant key press,
-/// or `None` if the key should be inserted as normal text.
-fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
-    // Once a space has been typed, treat the line as a multi-word expression until Enter.
-    if current_text.chars().any(char::is_whitespace) {
-        return None;
-    }
-
-    let ends_with_exp = current_text.ends_with('e') || current_text.ends_with('E');
-    let is_bare_sign = current_text == "-" || current_text == "+";
-
-    match key {
-        Key::plus | Key::KP_Add => {
-            if ends_with_exp {
-                None
-            } else {
-                Some("+")
-            }
-        }
-        Key::KP_Subtract => {
-            if ends_with_exp {
-                None
-            } else {
-                Some("-")
-            }
-        }
-        Key::minus => {
-            if current_text.is_empty() || ends_with_exp || is_bare_sign {
-                None
-            } else {
-                Some("-")
-            }
-        }
-        Key::asterisk | Key::KP_Multiply => Some("*"),
-        Key::slash | Key::KP_Divide => Some("/"),
-        Key::asciicircum => Some("^"),
-        Key::percent => Some("%"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn instant_ops_fire_on_empty_or_single_token() {
-        assert_eq!(instant_op_for_key("", Key::plus), Some("+"));
-        assert_eq!(instant_op_for_key("1", Key::plus), Some("+"));
-        assert_eq!(instant_op_for_key("6in", Key::plus), Some("+"));
-        assert_eq!(instant_op_for_key("3", Key::minus), Some("-"));
-        assert_eq!(instant_op_for_key("", Key::KP_Subtract), Some("-"));
-        assert_eq!(instant_op_for_key("", Key::asterisk), Some("*"));
-        assert_eq!(instant_op_for_key("2", Key::slash), Some("/"));
-        assert_eq!(instant_op_for_key("2", Key::asciicircum), Some("^"));
-        assert_eq!(instant_op_for_key("3", Key::percent), Some("%"));
-    }
+    fn history_navigation_preserves_draft_dedups_and_truncates() {
+        let mut cfg = Config::default();
+        cfg.session.max_history = 3;
+        let mut st = AppState::from_config_and_session(&cfg, None);
 
-    #[test]
-    fn instant_ops_respect_negative_scientific_and_multiword() {
-        assert_eq!(instant_op_for_key("", Key::minus), None);
-        assert_eq!(instant_op_for_key("-", Key::minus), None);
-        assert_eq!(instant_op_for_key("1e", Key::minus), None);
-        assert_eq!(instant_op_for_key("1E", Key::plus), None);
-        assert_eq!(instant_op_for_key("5 3", Key::plus), None);
-        assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
-    }
+        assert_eq!(st.history_up("draft"), None);
+        assert_eq!(st.history_down(), None);
 
-    #[test]
-    fn parses_help_commands() {
-        assert_eq!(parse_help_command("help"), Some(""));
-        assert_eq!(parse_help_command("  HELP  "), Some(""));
-        assert_eq!(parse_help_command("help sin"), Some("sin"));
-        assert_eq!(
-            parse_help_command("help   temperature celsius"),
-            Some("temperature celsius")
-        );
-        assert_eq!(parse_help_command("helper"), None);
-        assert_eq!(parse_help_command("5 3 +"), None);
+        st.record_history("  ");
+        assert!(st.history.is_empty());
+
+        st.record_history("1 2 +");
+        st.record_history("1 2 +"); // consecutive duplicate ignored
+        st.record_history("3 *");
+        st.record_history("4 -");
+        st.record_history("5 /"); // evicts "1 2 +"
+        assert_eq!(st.history, vec!["3 *", "4 -", "5 /"]);
+
+        assert_eq!(st.history_up("in-progress").as_deref(), Some("5 /"));
+        assert_eq!(st.history_up("5 /").as_deref(), Some("4 -"));
+        assert_eq!(st.history_up("4 -").as_deref(), Some("3 *"));
+        assert_eq!(st.history_up("3 *").as_deref(), Some("3 *")); // clamps at oldest
+
+        assert_eq!(st.history_down().as_deref(), Some("4 -"));
+        assert_eq!(st.history_down().as_deref(), Some("5 /"));
+        assert_eq!(st.history_down().as_deref(), Some("in-progress")); // restores draft
+        assert_eq!(st.history_down(), None);
     }
 }

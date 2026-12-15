@@ -1,271 +1,15 @@
-use std::collections::BTreeMap;
 use std::f64::consts::PI;
-use std::fmt;
 
-use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
-use serde::{Deserialize, Serialize};
+use rust_decimal::{Decimal, MathematicalOps};
 
+use super::{AngleMode, EvalCtx, Value};
 use crate::error::CalcError;
-use crate::format::{FormatOptions, NumberBase, NumberFormat, format_decimal, format_decimal_with};
-use crate::lexer::{self, Command, Token};
-use crate::units::{Dimension, TempScale, UnitExpr, decimal_powi, registry};
+use crate::format::{NumberBase, NumberFormat};
+use crate::lexer::{Command, Token};
+use crate::units::{Dimension, UnitExpr, decimal_powi, registry};
 
-const MAX_UNDO_HISTORY: usize = 500;
-
-/// Angle interpretation mode for bare scalars in trigonometric operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum AngleMode {
-    #[default]
-    Radians,
-    Degrees,
-    Gradians,
-}
-
-/// One of the four stack value types in `fullstack`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Value {
-    Scalar(Decimal),
-    Quantity(Decimal, UnitExpr),
-    Unit(UnitExpr),
-    Ident(String),
-}
-
-impl Value {
-    pub fn format_parts(&self) -> (String, Option<String>) {
-        self.format_parts_with(FormatOptions::raw())
-    }
-
-    pub fn format_parts_with(&self, opts: FormatOptions) -> (String, Option<String>) {
-        match self {
-            Self::Scalar(n) => (format_decimal_with(*n, opts), None),
-            Self::Quantity(n, u) => {
-                let dec_opts = FormatOptions {
-                    number_base: NumberBase::Dec,
-                    ..opts
-                };
-                (format_decimal_with(*n, dec_opts), Some(u.to_string()))
-            }
-            Self::Unit(u) => (String::new(), Some(u.to_string())),
-            Self::Ident(name) => (format!("'{name}"), None),
-        }
-    }
-}
-
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Scalar(n) => write!(f, "{}", format_decimal(*n)),
-            Self::Quantity(n, u) => write!(f, "{} {}", format_decimal(*n), u),
-            Self::Unit(u) => write!(f, "{}", u),
-            Self::Ident(name) => write!(f, "'{name}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Snapshot {
-    stack: Vec<Value>,
-    vars: BTreeMap<String, Value>,
-}
-
-/// Serializable snapshot of a `Calculator`'s persistent state.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct CalculatorState {
-    pub stack: Vec<Value>,
-    pub vars: BTreeMap<String, Value>,
-    pub format_options: FormatOptions,
-    pub angle_mode: AngleMode,
-}
-
-/// Deterministic RPN calculator state machine with atomic line evaluation and undo/redo history.
-#[derive(Debug, Clone, Default)]
-pub struct Calculator {
-    stack: Vec<Value>,
-    vars: BTreeMap<String, Value>,
-    undo_stack: Vec<Snapshot>,
-    redo_stack: Vec<Snapshot>,
-    format_options: FormatOptions,
-    angle_mode: AngleMode,
-}
-
-impl Calculator {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn with_defaults(format_options: FormatOptions, angle_mode: AngleMode) -> Self {
-        Self {
-            format_options,
-            angle_mode,
-            ..Self::default()
-        }
-    }
-
-    pub fn from_state(state: CalculatorState) -> Self {
-        Self {
-            stack: state.stack,
-            vars: state.vars,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
-            format_options: state.format_options,
-            angle_mode: state.angle_mode,
-        }
-    }
-
-    pub fn export_state(&self) -> CalculatorState {
-        CalculatorState {
-            stack: self.stack.clone(),
-            vars: self.vars.clone(),
-            format_options: self.format_options,
-            angle_mode: self.angle_mode,
-        }
-    }
-
-    pub fn stack(&self) -> &[Value] {
-        &self.stack
-    }
-
-    pub fn top(&self) -> Option<&Value> {
-        self.stack.last()
-    }
-
-    pub fn vars(&self) -> &BTreeMap<String, Value> {
-        &self.vars
-    }
-
-    pub fn format_options(&self) -> FormatOptions {
-        self.format_options
-    }
-
-    pub fn angle_mode(&self) -> AngleMode {
-        self.angle_mode
-    }
-
-    pub fn format_value(&self, value: &Value) -> (String, Option<String>) {
-        value.format_parts_with(self.format_options)
-    }
-
-    pub fn status_pills(&self) -> Vec<String> {
-        let mut pills = Vec::new();
-        match self.angle_mode {
-            AngleMode::Radians => {}
-            AngleMode::Degrees => pills.push("DEG".to_string()),
-            AngleMode::Gradians => pills.push("GRAD".to_string()),
-        }
-        pills.extend(self.format_options.status_pills());
-        pills
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
-    }
-
-    pub fn undo(&mut self) -> Result<(), CalcError> {
-        let prev = self.undo_stack.pop().ok_or(CalcError::NothingToUndo)?;
-        let current = Snapshot {
-            stack: std::mem::replace(&mut self.stack, prev.stack),
-            vars: std::mem::replace(&mut self.vars, prev.vars),
-        };
-        self.redo_stack.push(current);
-        Ok(())
-    }
-
-    pub fn redo(&mut self) -> Result<(), CalcError> {
-        let next = self.redo_stack.pop().ok_or(CalcError::NothingToRedo)?;
-        let current = Snapshot {
-            stack: std::mem::replace(&mut self.stack, next.stack),
-            vars: std::mem::replace(&mut self.vars, next.vars),
-        };
-        self.undo_stack.push(current);
-        Ok(())
-    }
-
-    pub fn clear(&mut self) {
-        if self.stack.is_empty() {
-            return;
-        }
-        self.push_undo(Snapshot {
-            stack: self.stack.clone(),
-            vars: self.vars.clone(),
-        });
-        self.stack.clear();
-        self.redo_stack.clear();
-    }
-
-    /// Evaluate a full command line atomically.
-    ///
-    /// - An empty/whitespace-only line duplicates top-of-stack (no-op if the stack is empty).
-    /// - On any error, the stack, variables, and modes are left untouched.
-    pub fn eval_line(&mut self, line: &str) -> Result<(), CalcError> {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            if let Some(top) = self.stack.last().cloned() {
-                self.push_undo(Snapshot {
-                    stack: self.stack.clone(),
-                    vars: self.vars.clone(),
-                });
-                self.stack.push(top);
-                self.redo_stack.clear();
-            }
-            return Ok(());
-        }
-
-        let tokens = lexer::tokenize(trimmed)?;
-
-        // Handle standalone undo/redo without polluting undo history.
-        if tokens.len() == 1 {
-            match &tokens[0] {
-                Token::Command(Command::Undo) => return self.undo(),
-                Token::Command(Command::Redo) => return self.redo(),
-                _ => {}
-            }
-        }
-
-        let mut ctx = EvalCtx {
-            stack: self.stack.clone(),
-            vars: self.vars.clone(),
-            opts: self.format_options,
-            angle_mode: self.angle_mode,
-        };
-        for tok in tokens {
-            apply_token(&mut ctx, tok)?;
-        }
-
-        let state_changed = ctx.stack != self.stack || ctx.vars != self.vars;
-        self.format_options = ctx.opts;
-        self.angle_mode = ctx.angle_mode;
-        if state_changed {
-            let prev = Snapshot {
-                stack: std::mem::replace(&mut self.stack, ctx.stack),
-                vars: std::mem::replace(&mut self.vars, ctx.vars),
-            };
-            self.push_undo(prev);
-            self.redo_stack.clear();
-        }
-        Ok(())
-    }
-
-    fn push_undo(&mut self, snapshot: Snapshot) {
-        if self.undo_stack.len() >= MAX_UNDO_HISTORY {
-            self.undo_stack.remove(0);
-        }
-        self.undo_stack.push(snapshot);
-    }
-}
-
-struct EvalCtx {
-    stack: Vec<Value>,
-    vars: BTreeMap<String, Value>,
-    opts: FormatOptions,
-    angle_mode: AngleMode,
-}
-
-fn apply_token(ctx: &mut EvalCtx, token: Token) -> Result<(), CalcError> {
+pub(super) fn apply_token(ctx: &mut EvalCtx, token: Token) -> Result<(), CalcError> {
     match token {
         Token::Number(n) => {
             ctx.stack.push(Value::Scalar(n));
@@ -536,6 +280,11 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             }
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
+            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot sum a bare Unit or identifier".into(),
+                ));
+            }
             for item in items {
                 acc = eval_add_sub(acc, item, false)?;
             }
@@ -552,6 +301,11 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let count = Decimal::from(stack.len());
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
+            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot compute mean of a bare Unit or identifier".into(),
+                ));
+            }
             for item in items {
                 acc = eval_add_sub(acc, item, false)?;
             }
@@ -727,8 +481,18 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                     }
                 }
                 Value::Unit(u) => {
-                    let (_, new_unit) = u.simplify_quantity(Decimal::ONE)?;
-                    Value::Unit(new_unit)
+                    if u.temp_scale.is_some() {
+                        Value::Unit(u)
+                    } else {
+                        let (factor, new_unit) = u.simplify_quantity(Decimal::ONE)?;
+                        if factor != Decimal::ONE {
+                            return Err(CalcError::InvalidOperation(
+                                "cannot simplify a bare unit with a non-unitary scale factor; attach a value first"
+                                    .into(),
+                            ));
+                        }
+                        Value::Unit(new_unit)
+                    }
                 }
                 Value::Ident(_) => {
                     return Err(CalcError::InvalidOperation(
@@ -812,7 +576,7 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
             .ok_or(CalcError::Overflow)?;
             Ok(Value::Scalar(res))
         }
-        (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
+        (Value::Quantity(a, mut ua), Value::Quantity(b, ub)) => {
             if ua.dim != ub.dim {
                 return Err(CalcError::DimensionMismatch {
                     op,
@@ -820,16 +584,12 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
                     rhs: ub.dim,
                 });
             }
-            if ua.temp_scale.is_some() || ub.temp_scale.is_some() {
-                // Allow subtracting two temperatures into a linear delta in ua's scale,
-                // but disallow adding two affine Celsius/Fahrenheit temperatures directly.
-                if !is_sub
-                    && (ua.temp_scale != ub.temp_scale || ua.temp_scale != Some(TempScale::Kelvin))
-                {
-                    return Err(CalcError::InvalidOperation(
-                        "cannot add two absolute temperatures; convert to K or strip units".into(),
-                    ));
-                }
+            let both_absolute = ua.temp_scale.is_some() && ub.temp_scale.is_some();
+            let any_affine = ua.is_affine_temp() || ub.is_affine_temp();
+            if !is_sub && both_absolute && any_affine {
+                return Err(CalcError::InvalidOperation(
+                    "cannot add two absolute temperatures; convert to K or strip units".into(),
+                ));
             }
             let b_in_a = ub.convert_value(b, &ua)?;
             let res = if is_sub {
@@ -838,6 +598,10 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
                 a.checked_add(b_in_a)
             }
             .ok_or(CalcError::Overflow)?;
+            // Subtracting two absolute temperatures yields a linear temperature delta.
+            if is_sub && both_absolute && any_affine {
+                ua.temp_scale = None;
+            }
             Ok(Value::Quantity(res, ua))
         }
         (Value::Quantity(_, u), Value::Scalar(_)) => Err(CalcError::DimensionMismatch {
@@ -858,7 +622,17 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
     }
 }
 
+fn reject_affine_temp(u: &UnitExpr, op: &str) -> Result<(), CalcError> {
+    if u.is_affine_temp() {
+        return Err(CalcError::InvalidOperation(format!(
+            "cannot {op} affine temperature `{u}`; convert to K or strip units"
+        )));
+    }
+    Ok(())
+}
+
 fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError> {
+    let op = if is_div { "divide" } else { "multiply" };
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => {
             if is_div && b.is_zero() {
@@ -874,11 +648,16 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Scalar * Unit / Scalar / Unit -> attaches unit to scalar!
         (Value::Scalar(a), Value::Unit(u)) => {
-            let unit = if is_div { u.powi(-1)? } else { u };
-            Ok(Value::Quantity(a, unit))
+            if is_div {
+                reject_affine_temp(&u, op)?;
+                Ok(Value::Quantity(a, u.powi(-1)?))
+            } else {
+                Ok(Value::Quantity(a, u))
+            }
         }
         (Value::Unit(u), Value::Scalar(b)) => {
             if is_div {
+                reject_affine_temp(&u, op)?;
                 if b.is_zero() {
                     return Err(CalcError::DivisionByZero);
                 }
@@ -890,6 +669,8 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Unit * Unit / Unit / Unit -> compound Unit!
         (Value::Unit(ua), Value::Unit(ub)) => {
+            reject_affine_temp(&ua, op)?;
+            reject_affine_temp(&ub, op)?;
             let (num, den, unit) = ua.combine(&ub, is_div)?;
             if unit.dim.is_zero() {
                 let factor = scale_ratio(Decimal::ONE, num, den)?;
@@ -900,6 +681,7 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Quantity * Scalar / Quantity / Scalar
         (Value::Quantity(a, u), Value::Scalar(b)) => {
+            reject_affine_temp(&u, op)?;
             if is_div && b.is_zero() {
                 return Err(CalcError::DivisionByZero);
             }
@@ -913,6 +695,7 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Scalar * Quantity / Scalar / Quantity
         (Value::Scalar(a), Value::Quantity(b, u)) => {
+            reject_affine_temp(&u, op)?;
             if is_div {
                 if b.is_zero() {
                     return Err(CalcError::DivisionByZero);
@@ -926,6 +709,8 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Quantity * Unit / Quantity / Unit
         (Value::Quantity(a, ua), Value::Unit(ub)) => {
+            reject_affine_temp(&ua, op)?;
+            reject_affine_temp(&ub, op)?;
             let (num, den, unit) = ua.combine(&ub, is_div)?;
             let res = scale_ratio(a, num, den)?;
             if unit.dim.is_zero() {
@@ -935,6 +720,8 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
             }
         }
         (Value::Unit(ua), Value::Quantity(b, ub)) => {
+            reject_affine_temp(&ua, op)?;
+            reject_affine_temp(&ub, op)?;
             if is_div && b.is_zero() {
                 return Err(CalcError::DivisionByZero);
             }
@@ -953,6 +740,8 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         }
         // Quantity * Quantity / Quantity / Quantity
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
+            reject_affine_temp(&ua, op)?;
+            reject_affine_temp(&ub, op)?;
             if is_div && b.is_zero() {
                 return Err(CalcError::DivisionByZero);
             }
@@ -973,12 +762,9 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
                 Ok(Value::Quantity(res, unit))
             }
         }
-        (Value::Ident(_), _) | (_, Value::Ident(_)) => {
-            let op = if is_div { "divide" } else { "multiply" };
-            Err(CalcError::InvalidOperation(format!(
-                "cannot {op} an identifier"
-            )))
-        }
+        (Value::Ident(_), _) | (_, Value::Ident(_)) => Err(CalcError::InvalidOperation(format!(
+            "cannot {op} an identifier"
+        ))),
     }
 }
 
@@ -1021,6 +807,7 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
             Ok(Value::Scalar(dec))
         }
         Value::Unit(u) => {
+            reject_affine_temp(&u, "exponentiate")?;
             let ei = require_int_exp(exp_dec)?;
             let unit = u.powi(ei)?;
             if unit.dim.is_zero() {
@@ -1030,6 +817,7 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
             }
         }
         Value::Quantity(val, u) => {
+            reject_affine_temp(&u, "exponentiate")?;
             let ei = require_int_exp(exp_dec)?;
             let new_val = decimal_powi(val, ei)?;
             let unit = u.powi(ei)?;
@@ -1071,6 +859,8 @@ fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
                     rhs: ub.dim,
                 });
             }
+            reject_affine_temp(&ua, "modulo")?;
+            reject_affine_temp(&ub, "modulo")?;
             let b_in_a = ub.convert_value(b, &ua)?;
             if b_in_a.is_zero() {
                 return Err(CalcError::DivisionByZero);
@@ -1090,8 +880,7 @@ fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
             if n.is_sign_negative() {
                 return Err(CalcError::MathDomainError("sqrt of negative number".into()));
             }
-            let f = n.to_f64().ok_or(CalcError::Overflow)?;
-            let r = Decimal::from_f64(f.sqrt()).ok_or(CalcError::Overflow)?;
+            let r = n.sqrt().ok_or(CalcError::Overflow)?;
             Ok(Value::Scalar(r))
         }
         Value::Quantity(n, u) => {
@@ -1099,15 +888,21 @@ fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
                 return Err(CalcError::MathDomainError("sqrt of negative number".into()));
             }
             let (scale_adj, new_u) = u.sqrt()?;
-            let f = n.to_f64().ok_or(CalcError::Overflow)?;
-            let r = Decimal::from_f64(f.sqrt())
+            let r = n
+                .sqrt()
                 .ok_or(CalcError::Overflow)?
                 .checked_mul(scale_adj)
                 .ok_or(CalcError::Overflow)?;
             Ok(Value::Quantity(r, new_u))
         }
         Value::Unit(u) => {
-            let (_, new_u) = u.sqrt()?;
+            let (scale_adj, new_u) = u.sqrt()?;
+            if scale_adj != Decimal::ONE {
+                return Err(CalcError::InvalidOperation(
+                    "cannot take sqrt of a bare unit with a non-unitary scale factor; attach a value first"
+                        .into(),
+                ));
+            }
             Ok(Value::Unit(new_u))
         }
         Value::Ident(_) => Err(CalcError::InvalidOperation(
@@ -1203,11 +998,8 @@ fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcEr
                     rhs: ub.dim,
                 });
             }
-            if ua.temp_scale.is_some() || ub.temp_scale.is_some() {
-                return Err(CalcError::InvalidOperation(
-                    "`atan2` does not support affine temperature quantities".into(),
-                ));
-            }
+            reject_affine_temp(&ua, "atan2")?;
+            reject_affine_temp(&ub, "atan2")?;
             let b_in_a = ub.convert_value(b, &ua)?;
             (
                 a.to_f64().ok_or(CalcError::Overflow)?,
@@ -1254,11 +1046,8 @@ fn eval_hypot(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
                     rhs: ub.dim,
                 });
             }
-            if ua.temp_scale.is_some() || ub.temp_scale.is_some() {
-                return Err(CalcError::InvalidOperation(
-                    "`hypot` does not support affine temperature quantities".into(),
-                ));
-            }
+            reject_affine_temp(&ua, "hypot")?;
+            reject_affine_temp(&ub, "hypot")?;
             let b_in_a = ub.convert_value(b, &ua)?;
             let af = a.to_f64().ok_or(CalcError::Overflow)?;
             let bf = b_in_a.to_f64().ok_or(CalcError::Overflow)?;
@@ -1373,13 +1162,23 @@ fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Resu
             )));
         }
     };
-    if shift >= 96 {
-        return Err(CalcError::Overflow);
-    }
     let res = if is_right {
-        a.checked_shr(shift).ok_or(CalcError::Overflow)?
+        if shift >= 128 {
+            if a < 0 { -1 } else { 0 }
+        } else {
+            a >> shift
+        }
+    } else if a == 0 {
+        0
     } else {
-        a.checked_shl(shift).ok_or(CalcError::Overflow)?
+        if shift >= 96 {
+            return Err(CalcError::Overflow);
+        }
+        let shifted = a.checked_shl(shift).ok_or(CalcError::Overflow)?;
+        if (shifted >> shift) != a {
+            return Err(CalcError::Overflow);
+        }
+        shifted
     };
     let dec = i128_to_decimal(res)?;
     stack.push(Value::Scalar(dec));

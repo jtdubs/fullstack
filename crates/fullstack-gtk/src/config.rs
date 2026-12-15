@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use fullstack_core::{AngleMode, FormatOptions, NumberBase, NumberFormat};
 
+use crate::kdl::{self, KdlNode};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemePreset {
     #[default]
@@ -232,7 +234,7 @@ impl Config {
 
     /// Parse a KDL document (supporting both KDL v1 and v2 conventions) into `Config`.
     pub fn parse_kdl(src: &str) -> Result<Self, String> {
-        let nodes = parse_kdl_nodes(src)?;
+        let nodes = kdl::parse_nodes(src)?;
         let mut cfg = Self::default();
         for node in &nodes {
             cfg.apply_top_node(node)?;
@@ -243,81 +245,116 @@ impl Config {
     fn apply_top_node(&mut self, node: &KdlNode) -> Result<(), String> {
         match node.name.as_str() {
             "theme" => {
+                node.reject_unknown_props(&[])?;
                 let s = node.first_str().ok_or("`theme` expects a theme name")?;
                 self.theme =
                     ThemePreset::parse(s).ok_or_else(|| format!("unknown theme preset `{s}`"))?;
             }
             "font" => {
+                node.reject_unknown_props(&["family", "size"])?;
                 if let Some(family) = node.prop_str("family").or_else(|| node.first_str()) {
                     self.font.family = Some(family.to_string());
                 }
-                if let Some(size) = node.prop_f64("size") {
-                    self.font.size = Some(size);
+                if node.prop("size").is_some() {
+                    let size = node
+                        .prop_f64("size")
+                        .ok_or("`font.size` expects a number")?;
+                    self.font.size = Some(validate_font_size(size)?);
                 }
                 for child in &node.children {
                     match child.name.as_str() {
                         "family" => {
+                            child.reject_unknown_props(&[])?;
                             let s = child.first_str().ok_or("`font.family` expects a string")?;
                             self.font.family = Some(s.to_string());
                         }
                         "size" => {
+                            child.reject_unknown_props(&[])?;
                             let n = child.first_f64().ok_or("`font.size` expects a number")?;
-                            self.font.size = Some(n);
+                            self.font.size = Some(validate_font_size(n)?);
                         }
                         other => return Err(format!("unknown font option `{other}`")),
                     }
                 }
             }
             "font-family" => {
+                node.reject_unknown_props(&[])?;
                 let s = node.first_str().ok_or("`font-family` expects a string")?;
                 self.font.family = Some(s.to_string());
             }
             "font-size" => {
+                node.reject_unknown_props(&[])?;
                 let n = node.first_f64().ok_or("`font-size` expects a number")?;
-                self.font.size = Some(n);
+                self.font.size = Some(validate_font_size(n)?);
             }
             "window" => {
-                if let Some(dec) = node.prop_bool("decorations") {
-                    self.window.decorations = dec;
+                node.reject_unknown_props(&[
+                    "decorations",
+                    "width",
+                    "height",
+                    "min-width",
+                    "min-height",
+                ])?;
+                if node.prop("decorations").is_some() {
+                    self.window.decorations = node
+                        .prop_bool("decorations")
+                        .ok_or("`window.decorations` expects a boolean")?;
                 }
-                if let Some(w) = node.prop_i32("width") {
+                if node.prop("width").is_some() {
+                    let w = node
+                        .prop_i32("width")
+                        .ok_or("`window.width` expects an integer")?;
                     self.window.width = w.max(100);
                 }
-                if let Some(h) = node.prop_i32("height") {
+                if node.prop("height").is_some() {
+                    let h = node
+                        .prop_i32("height")
+                        .ok_or("`window.height` expects an integer")?;
                     self.window.height = h.max(100);
                 }
-                if let Some(mw) = node.prop_i32("min-width") {
+                if node.prop("min-width").is_some() {
+                    let mw = node
+                        .prop_i32("min-width")
+                        .ok_or("`window.min-width` expects an integer")?;
                     self.window.min_width = mw.max(100);
                 }
-                if let Some(mh) = node.prop_i32("min-height") {
+                if node.prop("min-height").is_some() {
+                    let mh = node
+                        .prop_i32("min-height")
+                        .ok_or("`window.min-height` expects an integer")?;
                     self.window.min_height = mh.max(100);
                 }
                 for child in &node.children {
                     match child.name.as_str() {
                         "decorations" => {
+                            child.reject_unknown_props(&[])?;
                             self.window.decorations = child
                                 .first_bool()
                                 .ok_or("`window.decorations` expects a boolean")?;
                         }
                         "width" => {
+                            child.reject_unknown_props(&[])?;
                             self.window.width = child
                                 .first_i32()
                                 .ok_or("`window.width` expects an integer")?
                                 .max(100);
                         }
                         "height" => {
+                            child.reject_unknown_props(&[])?;
                             self.window.height = child
                                 .first_i32()
                                 .ok_or("`window.height` expects an integer")?
                                 .max(100);
                         }
                         "min-width" => {
+                            child.reject_unknown_props(&[])?;
                             self.window.min_width = child
                                 .first_i32()
                                 .ok_or("`window.min-width` expects an integer")?
                                 .max(100);
                         }
                         "min-height" => {
+                            child.reject_unknown_props(&[])?;
                             self.window.min_height = child
                                 .first_i32()
                                 .ok_or("`window.min-height` expects an integer")?
@@ -328,10 +365,18 @@ impl Config {
                 }
             }
             "decorations" => {
+                node.reject_unknown_props(&[])?;
                 self.window.decorations =
                     node.first_bool().ok_or("`decorations` expects a boolean")?;
             }
             "defaults" => {
+                node.reject_unknown_props(&[
+                    "angle",
+                    "format",
+                    "precision",
+                    "base",
+                    "thousands-sep",
+                ])?;
                 if let Some(angle) = node.prop_str("angle") {
                     self.defaults.angle = parse_angle(angle)?;
                 }
@@ -342,8 +387,10 @@ impl Config {
                 if let Some(base) = node.prop_str("base") {
                     self.defaults.number_base = parse_base(base)?;
                 }
-                if let Some(sep) = node.prop_bool("thousands-sep") {
-                    self.defaults.thousands_sep = sep;
+                if node.prop("thousands-sep").is_some() {
+                    self.defaults.thousands_sep = node
+                        .prop_bool("thousands-sep")
+                        .ok_or("`defaults.thousands-sep` expects a boolean")?;
                 }
                 for child in &node.children {
                     self.apply_defaults_node(child)?;
@@ -353,20 +400,28 @@ impl Config {
                 self.apply_defaults_node(node)?;
             }
             "session" => {
-                if let Some(persist) = node.prop_bool("persist") {
-                    self.session.persist = persist;
+                node.reject_unknown_props(&["persist", "max-history"])?;
+                if node.prop("persist").is_some() {
+                    self.session.persist = node
+                        .prop_bool("persist")
+                        .ok_or("`session.persist` expects a boolean")?;
                 }
-                if let Some(max_hist) = node.prop_i32("max-history") {
+                if node.prop("max-history").is_some() {
+                    let max_hist = node
+                        .prop_i32("max-history")
+                        .ok_or("`session.max-history` expects an integer")?;
                     self.session.max_history = max_hist.max(0) as usize;
                 }
                 for child in &node.children {
                     match child.name.as_str() {
                         "persist" => {
+                            child.reject_unknown_props(&[])?;
                             self.session.persist = child
                                 .first_bool()
                                 .ok_or("`session.persist` expects a boolean")?;
                         }
                         "max-history" => {
+                            child.reject_unknown_props(&[])?;
                             let n = child
                                 .first_i32()
                                 .ok_or("`session.max-history` expects an integer")?;
@@ -377,6 +432,7 @@ impl Config {
                 }
             }
             "persist" => {
+                node.reject_unknown_props(&[])?;
                 self.session.persist = node.first_bool().ok_or("`persist` expects a boolean")?;
             }
             other => return Err(format!("unknown config node `{other}`")),
@@ -387,10 +443,14 @@ impl Config {
     fn apply_defaults_node(&mut self, node: &KdlNode) -> Result<(), String> {
         match node.name.as_str() {
             "angle" => {
-                let s = node.first_str().ok_or("`angle` expects `rad` or `deg`")?;
+                node.reject_unknown_props(&[])?;
+                let s = node
+                    .first_str()
+                    .ok_or("`angle` expects `rad`, `deg`, or `grad`")?;
                 self.defaults.angle = parse_angle(s)?;
             }
             "format" => {
+                node.reject_unknown_props(&["precision"])?;
                 let s = node
                     .first_str()
                     .ok_or("`format` expects `norm`, `fix`, `sci`, or `eng`")?;
@@ -398,12 +458,14 @@ impl Config {
                 self.defaults.number_format = parse_number_format(s, prec)?;
             }
             "base" => {
+                node.reject_unknown_props(&[])?;
                 let s = node
                     .first_str()
                     .ok_or("`base` expects `dec`, `hex`, `bin`, or `oct`")?;
                 self.defaults.number_base = parse_base(s)?;
             }
             "thousands-sep" => {
+                node.reject_unknown_props(&[])?;
                 self.defaults.thousands_sep = node
                     .first_bool()
                     .ok_or("`thousands-sep` expects a boolean")?;
@@ -412,6 +474,13 @@ impl Config {
         }
         Ok(())
     }
+}
+
+fn validate_font_size(size: f64) -> Result<f64, String> {
+    if !size.is_finite() || size <= 0.0 || size > 200.0 {
+        return Err(format!("`font.size` must be between 0 and 200, got {size}"));
+    }
+    Ok(size)
 }
 
 fn parse_angle(s: &str) -> Result<AngleMode, String> {
@@ -474,386 +543,6 @@ pub fn config_path() -> Option<PathBuf> {
 
 pub fn user_css_path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("style.css"))
-}
-
-// ---------------------------------------------------------------------------
-// Minimal, self-contained KDL v1/v2 parser for configuration documents
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-enum KdlValue {
-    Str(String),
-    Num(f64),
-    Bool(bool),
-    Null,
-}
-
-#[derive(Debug, Clone)]
-struct KdlNode {
-    name: String,
-    args: Vec<KdlValue>,
-    props: Vec<(String, KdlValue)>,
-    children: Vec<KdlNode>,
-}
-
-impl KdlNode {
-    fn first_str(&self) -> Option<&str> {
-        match self.args.first()? {
-            KdlValue::Str(s) => Some(s.as_str()),
-            _ => None,
-        }
-    }
-
-    fn first_bool(&self) -> Option<bool> {
-        match self.args.first()? {
-            KdlValue::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    fn first_f64(&self) -> Option<f64> {
-        match self.args.first()? {
-            KdlValue::Num(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    fn first_i32(&self) -> Option<i32> {
-        self.nth_i32(0)
-    }
-
-    fn nth_i32(&self, idx: usize) -> Option<i32> {
-        match self.args.get(idx)? {
-            KdlValue::Num(n) if n.fract() == 0.0 => Some(*n as i32),
-            _ => None,
-        }
-    }
-
-    fn prop(&self, key: &str) -> Option<&KdlValue> {
-        self.props
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
-    }
-
-    fn prop_str(&self, key: &str) -> Option<&str> {
-        match self.prop(key)? {
-            KdlValue::Str(s) => Some(s.as_str()),
-            _ => None,
-        }
-    }
-
-    fn prop_bool(&self, key: &str) -> Option<bool> {
-        match self.prop(key)? {
-            KdlValue::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    fn prop_f64(&self, key: &str) -> Option<f64> {
-        match self.prop(key)? {
-            KdlValue::Num(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    fn prop_i32(&self, key: &str) -> Option<i32> {
-        match self.prop(key)? {
-            KdlValue::Num(n) if n.fract() == 0.0 => Some(*n as i32),
-            _ => None,
-        }
-    }
-}
-
-struct KdlParser<'a> {
-    bytes: &'a [u8],
-    src: &'a str,
-    pos: usize,
-}
-
-impl<'a> KdlParser<'a> {
-    fn new(src: &'a str) -> Self {
-        Self {
-            bytes: src.as_bytes(),
-            src,
-            pos: 0,
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn peek_at(&self, offset: usize) -> Option<u8> {
-        self.bytes.get(self.pos + offset).copied()
-    }
-
-    fn skip_hws_and_comments(&mut self) -> Result<(), String> {
-        loop {
-            while let Some(b) = self.peek() {
-                if b == b' ' || b == b'\t' {
-                    self.pos += 1;
-                } else if b == b'\\' {
-                    // Line continuation: `\` followed by optional horizontal whitespace and newline.
-                    let saved = self.pos;
-                    self.pos += 1;
-                    while matches!(self.peek(), Some(b' ' | b'\t')) {
-                        self.pos += 1;
-                    }
-                    if self.peek() == Some(b'\r') {
-                        self.pos += 1;
-                    }
-                    if self.peek() == Some(b'\n') {
-                        self.pos += 1;
-                    } else {
-                        self.pos = saved;
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-
-            if self.peek() == Some(b'/') && self.peek_at(1) == Some(b'/') {
-                while let Some(b) = self.peek() {
-                    if b == b'\n' {
-                        break;
-                    }
-                    self.pos += 1;
-                }
-                continue;
-            }
-            if self.peek() == Some(b'/') && self.peek_at(1) == Some(b'*') {
-                self.skip_block_comment()?;
-                continue;
-            }
-            break;
-        }
-        Ok(())
-    }
-
-    fn skip_ws_and_newlines(&mut self) -> Result<(), String> {
-        loop {
-            self.skip_hws_and_comments()?;
-            if matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    fn skip_block_comment(&mut self) -> Result<(), String> {
-        self.pos += 2; // skip `/*`
-        let mut depth = 1usize;
-        while self.pos < self.bytes.len() && depth > 0 {
-            if self.peek() == Some(b'/') && self.peek_at(1) == Some(b'*') {
-                depth += 1;
-                self.pos += 2;
-            } else if self.peek() == Some(b'*') && self.peek_at(1) == Some(b'/') {
-                depth -= 1;
-                self.pos += 2;
-            } else {
-                self.pos += 1;
-            }
-        }
-        if depth > 0 {
-            return Err("unterminated block comment".to_string());
-        }
-        Ok(())
-    }
-
-    fn parse_nodes(&mut self, stop_on_rbrace: bool) -> Result<Vec<KdlNode>, String> {
-        let mut nodes = Vec::new();
-        loop {
-            self.skip_ws_and_newlines()?;
-            match self.peek() {
-                None => {
-                    if stop_on_rbrace {
-                        return Err("expected `}` before end of file".to_string());
-                    }
-                    break;
-                }
-                Some(b'}') => {
-                    if stop_on_rbrace {
-                        self.pos += 1;
-                        break;
-                    }
-                    return Err("unexpected `}`".to_string());
-                }
-                _ => {}
-            }
-
-            let slashdashed = self.peek() == Some(b'/') && self.peek_at(1) == Some(b'-');
-            if slashdashed {
-                self.pos += 2;
-                self.skip_ws_and_newlines()?;
-            }
-
-            let node = self.parse_node()?;
-            if !slashdashed {
-                nodes.push(node);
-            }
-        }
-        Ok(nodes)
-    }
-
-    fn parse_node(&mut self) -> Result<KdlNode, String> {
-        let name = self.parse_ident_or_string()?;
-        let mut args = Vec::new();
-        let mut props = Vec::new();
-        let mut children = Vec::new();
-
-        loop {
-            self.skip_hws_and_comments()?;
-            match self.peek() {
-                None | Some(b'\n' | b'\r' | b';') => {
-                    if matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
-                        self.pos += 1;
-                    }
-                    break;
-                }
-                Some(b'}') => break,
-                Some(b'{') => {
-                    self.pos += 1;
-                    children = self.parse_nodes(true)?;
-                    break;
-                }
-                Some(b'/') if self.peek_at(1) == Some(b'-') => {
-                    // Slashdash an argument, property, or child block.
-                    self.pos += 2;
-                    self.skip_hws_and_comments()?;
-                    if self.peek() == Some(b'{') {
-                        self.pos += 1;
-                        let _ = self.parse_nodes(true)?;
-                    } else {
-                        let _ = self.parse_arg_or_prop()?;
-                    }
-                }
-                _ => match self.parse_arg_or_prop()? {
-                    ArgOrProp::Arg(v) => args.push(v),
-                    ArgOrProp::Prop(k, v) => props.push((k, v)),
-                },
-            }
-        }
-
-        Ok(KdlNode {
-            name,
-            args,
-            props,
-            children,
-        })
-    }
-
-    fn parse_arg_or_prop(&mut self) -> Result<ArgOrProp, String> {
-        let saved = self.pos;
-        if let Ok(key) = self.parse_ident_or_string()
-            && self.peek() == Some(b'=')
-        {
-            self.pos += 1;
-            let val = self.parse_value()?;
-            return Ok(ArgOrProp::Prop(key, val));
-        }
-        self.pos = saved;
-        let val = self.parse_value()?;
-        Ok(ArgOrProp::Arg(val))
-    }
-
-    fn parse_ident_or_string(&mut self) -> Result<String, String> {
-        if self.peek() == Some(b'"') {
-            self.parse_quoted_string()
-        } else {
-            self.parse_bare_token()
-        }
-    }
-
-    fn parse_value(&mut self) -> Result<KdlValue, String> {
-        if self.peek() == Some(b'"') {
-            return Ok(KdlValue::Str(self.parse_quoted_string()?));
-        }
-        let tok = self.parse_bare_token()?;
-        match tok.as_str() {
-            "true" | "#true" => Ok(KdlValue::Bool(true)),
-            "false" | "#false" => Ok(KdlValue::Bool(false)),
-            "null" | "#null" => Ok(KdlValue::Null),
-            _ => {
-                let cleaned = tok.replace('_', "");
-                if let Ok(n) = cleaned.parse::<f64>()
-                    && n.is_finite()
-                {
-                    return Ok(KdlValue::Num(n));
-                }
-                Ok(KdlValue::Str(tok))
-            }
-        }
-    }
-
-    fn parse_quoted_string(&mut self) -> Result<String, String> {
-        if self.peek() != Some(b'"') {
-            return Err("expected `\"`".to_string());
-        }
-        self.pos += 1;
-        let mut out = String::new();
-        while self.pos < self.bytes.len() {
-            let ch = self.src[self.pos..].chars().next().unwrap();
-            self.pos += ch.len_utf8();
-            match ch {
-                '"' => return Ok(out),
-                '\\' => {
-                    let esc = self.src[self.pos..]
-                        .chars()
-                        .next()
-                        .ok_or("unterminated escape sequence")?;
-                    self.pos += esc.len_utf8();
-                    match esc {
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        '\\' => out.push('\\'),
-                        '"' => out.push('"'),
-                        '/' => out.push('/'),
-                        other => out.push(other),
-                    }
-                }
-                other => out.push(other),
-            }
-        }
-        Err("unterminated quoted string".to_string())
-    }
-
-    fn parse_bare_token(&mut self) -> Result<String, String> {
-        let start = self.pos;
-        while let Some(b) = self.peek() {
-            if b.is_ascii_whitespace()
-                || matches!(
-                    b,
-                    b';' | b'{' | b'}' | b'=' | b'"' | b'(' | b')' | b'[' | b']'
-                )
-            {
-                break;
-            }
-            if b == b'/' && matches!(self.peek_at(1), Some(b'/' | b'*')) {
-                break;
-            }
-            self.pos += 1;
-        }
-        if self.pos == start {
-            return Err(format!("unexpected character at byte {}", self.pos));
-        }
-        Ok(self.src[start..self.pos].to_string())
-    }
-}
-
-enum ArgOrProp {
-    Arg(KdlValue),
-    Prop(String, KdlValue),
-}
-
-fn parse_kdl_nodes(src: &str) -> Result<Vec<KdlNode>, String> {
-    let mut parser = KdlParser::new(src);
-    parser.parse_nodes(false)
 }
 
 #[cfg(test)]
@@ -948,6 +637,10 @@ mod tests {
         assert!(Config::parse_kdl(r#"defaults { angle "turns" }"#).is_err());
         assert!(Config::parse_kdl(r#"defaults { format "fix" 99 }"#).is_err());
         assert!(Config::parse_kdl(r#"unknown-key 123"#).is_err());
+        assert!(Config::parse_kdl(r#"window widht=500"#).is_err());
+        assert!(Config::parse_kdl(r#"font size=-5"#).is_err());
+        assert!(Config::parse_kdl(r#"font size=0"#).is_err());
+        assert!(Config::parse_kdl(r#"window width=420.5"#).is_err());
     }
 
     #[test]
