@@ -280,6 +280,22 @@ fn angle_modes_deg_and_rad() {
     calc.eval_line("clear 1rad sin").unwrap();
     assert_approx(calc.top().unwrap(), 1.0f64.sin(), None, 1e-12);
 
+    // Switch to GRAD mode (400 gradians = 2π).
+    calc.eval_line("grad").unwrap();
+    assert_eq!(calc.status_pills(), vec!["GRAD"]);
+
+    calc.eval_line("clear 100 sin").unwrap();
+    assert_approx(calc.top().unwrap(), 1.0, None, 1e-12);
+
+    calc.eval_line("clear 200 cos").unwrap();
+    assert_approx(calc.top().unwrap(), -1.0, None, 1e-12);
+
+    calc.eval_line("clear 1 asin").unwrap();
+    assert_approx(calc.top().unwrap(), 100.0, None, 1e-12);
+
+    calc.eval_line("clear 1 1 atan2").unwrap();
+    assert_approx(calc.top().unwrap(), 50.0, None, 1e-12);
+
     // Switch back to RAD mode.
     calc.eval_line("rad").unwrap();
     assert!(calc.status_pills().is_empty());

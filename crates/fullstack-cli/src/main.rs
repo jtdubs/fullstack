@@ -53,6 +53,7 @@ where
             "-s" | "--stack" => output_mode = OutputMode::Stack,
             "--deg" => angle_mode = AngleMode::Degrees,
             "--rad" => angle_mode = AngleMode::Radians,
+            "--grad" => angle_mode = AngleMode::Gradians,
             "-e" | "--eval" => {
                 let expr = iter
                     .next()

@@ -418,8 +418,9 @@ fn parse_angle(s: &str) -> Result<AngleMode, String> {
     match s.trim().to_ascii_lowercase().as_str() {
         "rad" | "radians" => Ok(AngleMode::Radians),
         "deg" | "degrees" => Ok(AngleMode::Degrees),
+        "grad" | "gradians" => Ok(AngleMode::Gradians),
         _ => Err(format!(
-            "invalid angle mode `{s}` (expected `rad` or `deg`)"
+            "invalid angle mode `{s}` (expected `rad`, `deg`, or `grad`)"
         )),
     }
 }
@@ -937,7 +938,14 @@ mod tests {
     #[test]
     fn rejects_invalid_values() {
         assert!(Config::parse_kdl(r#"theme "unknown-theme""#).is_err());
-        assert!(Config::parse_kdl(r#"defaults { angle "gradians" }"#).is_err());
+        assert_eq!(
+            Config::parse_kdl(r#"defaults { angle "gradians" }"#)
+                .unwrap()
+                .defaults
+                .angle,
+            AngleMode::Gradians
+        );
+        assert!(Config::parse_kdl(r#"defaults { angle "turns" }"#).is_err());
         assert!(Config::parse_kdl(r#"defaults { format "fix" 99 }"#).is_err());
         assert!(Config::parse_kdl(r#"unknown-key 123"#).is_err());
     }

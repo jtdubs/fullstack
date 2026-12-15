@@ -1,25 +1,30 @@
 mod config;
 mod help_overlay;
+mod mode_bar;
 mod session;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::rc::Rc;
+use std::time::Duration;
 
 use config::Config;
-use fullstack_core::{Calculator, Value};
-use gtk4::gdk::{self, Key, ModifierType};
+use fullstack_core::{CalcError, Calculator, Value, complete_prefix};
+use gtk4::gdk::{self, Key, ModifierType, Rectangle};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry,
-    EventControllerKey, GestureClick, Label, Orientation, Overlay, PolicyType, PropagationPhase,
-    ScrolledWindow, Settings,
+    Adjustment, Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, Entry,
+    EventControllerKey, GestureClick, Label, Orientation, Overlay, PolicyType, Popover,
+    PropagationPhase, ScrolledWindow, Separator, Settings,
 };
 use help_overlay::HelpOverlay;
+use mode_bar::{ModeAction, ModeBar, format_value_inline};
 use session::PersistedSession;
 
 const APP_ID: &str = "io.github.jtdubs.fullstack";
+
+type ActionSlot = Rc<RefCell<Option<Box<dyn Fn(ModeAction)>>>>;
 
 struct AppState {
     calc: Calculator,
@@ -121,28 +126,37 @@ impl AppState {
     }
 }
 
+struct TabCompletion {
+    token_start: usize,
+    candidates: Vec<String>,
+    index: usize,
+}
+
 #[derive(Clone)]
 struct UiHandles {
     stack_box: GtkBox,
     scrolled: ScrolledWindow,
+    watermark: Label,
     error_label: Label,
-    pills_box: GtkBox,
+    mode_bar: ModeBar,
     pinned_to_bottom: Rc<Cell<bool>>,
     adjusting: Rc<Cell<bool>>,
     scroll_pending: Rc<Cell<bool>>,
+    on_row_action: Rc<dyn Fn(ModeAction)>,
 }
 
 impl UiHandles {
     fn refresh(&self, calc: &Calculator) {
         self.pinned_to_bottom.set(true);
-        refresh_stack(calc, &self.stack_box);
+        self.watermark.set_visible(calc.stack().is_empty());
+        refresh_stack(calc, &self.stack_box, &self.mode_bar, &self.on_row_action);
         schedule_scroll_to_bottom(
             &self.scrolled.vadjustment(),
             &self.pinned_to_bottom,
             &self.adjusting,
             &self.scroll_pending,
         );
-        refresh_pills(calc, &self.pills_box);
+        self.mode_bar.refresh(calc);
     }
 
     fn show_error(&self, msg: &str) {
@@ -152,6 +166,10 @@ impl UiHandles {
 
     fn clear_error(&self) {
         self.error_label.set_visible(false);
+    }
+
+    fn show_copied(&self) {
+        self.mode_bar.show_copied();
     }
 }
 
@@ -300,6 +318,18 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         });
     }
 
+    // Empty-stack watermark (hidden as soon as any value is on the stack).
+    let watermark = Label::new(Some("F1 for commands & units  ·  Tab to complete"));
+    watermark.add_css_class("empty-watermark");
+    watermark.set_halign(Align::Center);
+    watermark.set_valign(Align::Center);
+    watermark.set_can_target(false);
+
+    let stack_overlay = Overlay::new();
+    stack_overlay.set_vexpand(true);
+    stack_overlay.set_child(Some(&scrolled));
+    stack_overlay.add_overlay(&watermark);
+
     // Inline error banner (hidden when idle).
     let error_label = Label::new(None);
     error_label.add_css_class("error-bar");
@@ -308,26 +338,35 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     error_label.set_wrap(true);
     error_label.set_visible(false);
 
-    // Single-line command input + inline status pills (only visible when non-default).
+    // Single-line command input.
     let entry = Entry::builder().hexpand(true).build();
     entry.add_css_class("command-entry");
-
-    let pills_box = GtkBox::new(Orientation::Horizontal, 4);
-    pills_box.add_css_class("status-pills");
-    pills_box.set_valign(Align::Center);
-    pills_box.set_visible(false);
 
     let input_box = GtkBox::new(Orientation::Horizontal, 0);
     input_box.add_css_class("input-box");
     input_box.append(&entry);
-    input_box.append(&pills_box);
 
-    root.append(&scrolled);
+    // Overlay container for the searchable quick-reference / command palette.
+    let help_overlay = HelpOverlay::new(&entry);
+
+    // Deferred dispatcher so ModeBar and stack-row popovers can trigger actions cleanly.
+    let action_slot: ActionSlot = Rc::new(RefCell::new(None));
+    let on_action: Rc<dyn Fn(ModeAction)> = {
+        let slot = Rc::clone(&action_slot);
+        Rc::new(move |action| {
+            if let Some(ref handler) = *slot.borrow() {
+                handler(action);
+            }
+        })
+    };
+
+    let mode_bar = ModeBar::new(Rc::clone(&on_action));
+
+    root.append(mode_bar.widget());
+    root.append(&stack_overlay);
     root.append(&error_label);
     root.append(&input_box);
 
-    // Overlay container for the searchable quick-reference panel.
-    let help_overlay = HelpOverlay::new(&entry);
     let overlay = Overlay::new();
     overlay.set_child(Some(&root));
     overlay.add_overlay(help_overlay.widget());
@@ -335,11 +374,13 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     let ui = UiHandles {
         stack_box,
         scrolled,
+        watermark,
         error_label,
-        pills_box,
+        mode_bar,
         pinned_to_bottom,
         adjusting,
         scroll_pending,
+        on_row_action: Rc::clone(&on_action),
     };
 
     let window = ApplicationWindow::builder()
@@ -351,6 +392,52 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         .child(&overlay)
         .build();
     window.set_size_request(cfg.window.min_width, cfg.window.min_height);
+
+    // Wire the mode-bar / stack-row action dispatcher.
+    {
+        let state = Rc::clone(&state);
+        let ui = ui.clone();
+        let help = help_overlay.clone();
+        let win = window.clone();
+        let entry_ref = entry.clone();
+        *action_slot.borrow_mut() = Some(Box::new(move |action| {
+            match action {
+                ModeAction::EvalCommand(cmd) => {
+                    let res = state.borrow_mut().calc.eval_line(&cmd);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
+                }
+                ModeAction::Undo => {
+                    let res = state.borrow_mut().calc.undo();
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
+                }
+                ModeAction::Redo => {
+                    let res = state.borrow_mut().calc.redo();
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
+                }
+                ModeAction::Clear => {
+                    {
+                        let mut st = state.borrow_mut();
+                        st.calc.clear();
+                        st.save_if_enabled(Some(win.width()), Some(win.height()));
+                    }
+                    ui.clear_error();
+                    ui.refresh(&state.borrow().calc);
+                }
+                ModeAction::CopyTop => {
+                    if let Some(top) = state.borrow().calc.top() {
+                        copy_to_clipboard(&top.to_string());
+                        ui.show_copied();
+                    }
+                }
+                ModeAction::OpenHelp => {
+                    let vars = formatted_vars(&state.borrow().calc);
+                    help.toggle(vars);
+                    return;
+                }
+            }
+            entry_ref.grab_focus();
+        }));
+    }
 
     // Save session (including window geometry) on close.
     {
@@ -368,6 +455,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         let win_keys = EventControllerKey::new();
         win_keys.set_propagation_phase(PropagationPhase::Capture);
         let help = help_overlay.clone();
+        let state = Rc::clone(&state);
         win_keys.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(ModifierType::CONTROL_MASK);
             let shift = mods.contains(ModifierType::SHIFT_MASK);
@@ -375,7 +463,8 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                 || (ctrl && key == Key::question)
                 || (ctrl && shift && key == Key::slash)
             {
-                help.toggle();
+                let vars = formatted_vars(&state.borrow().calc);
+                help.toggle(vars);
                 return glib::Propagation::Stop;
             }
             if key == Key::Escape && help.is_visible() {
@@ -387,10 +476,19 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         window.add_controller(win_keys);
     }
 
-    // Clear error as soon as the user types.
+    // Track Tab-completion state and reset it on any normal edit.
+    let tab_completion: Rc<RefCell<Option<TabCompletion>>> = Rc::new(RefCell::new(None));
+    let applying_completion = Rc::new(Cell::new(false));
+
+    // Clear error and reset tab-completion as soon as the user edits the entry.
     {
         let ui = ui.clone();
+        let tab_state = Rc::clone(&tab_completion);
+        let completing = Rc::clone(&applying_completion);
         entry.connect_changed(move |_| {
+            if !completing.get() {
+                *tab_state.borrow_mut() = None;
+            }
             if ui.error_label.is_visible() {
                 ui.clear_error();
             }
@@ -409,7 +507,8 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
             if let Some(query) = parse_help_command(&text) {
                 entry.set_text("");
                 ui.clear_error();
-                help.open(Some(query));
+                let vars = formatted_vars(&state.borrow().calc);
+                help.open(Some(query), vars);
                 return;
             }
 
@@ -445,6 +544,8 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         let ui = ui.clone();
         let entry_ref = entry.clone();
         let win = window.clone();
+        let tab_state = Rc::clone(&tab_completion);
+        let completing = Rc::clone(&applying_completion);
 
         key_controller.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(ModifierType::CONTROL_MASK);
@@ -518,9 +619,28 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                     handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
-                Key::Tab if !ctrl && !alt && entry_ref.text().is_empty() => {
-                    let res = state.borrow_mut().calc.eval_line("swap");
-                    handle_stack_action(res, &state.borrow(), &win, &ui);
+                Key::Tab | Key::ISO_Left_Tab if !ctrl && !alt => {
+                    let current = entry_ref.text().to_string();
+                    if current.is_empty() && key == Key::Tab && !shift {
+                        let res = state.borrow_mut().calc.eval_line("swap");
+                        handle_stack_action(res, &state.borrow(), &win, &ui);
+                        return glib::Propagation::Stop;
+                    }
+                    let at_end = entry_ref.position() as usize == current.chars().count();
+                    if at_end && !current.is_empty() {
+                        let reverse = shift || key == Key::ISO_Left_Tab;
+                        let st = state.borrow();
+                        let var_names: Vec<&str> =
+                            st.calc.vars().keys().map(String::as_str).collect();
+                        apply_tab_completion(
+                            &entry_ref,
+                            &current,
+                            &var_names,
+                            reverse,
+                            &tab_state,
+                            &completing,
+                        );
+                    }
                     glib::Propagation::Stop
                 }
                 Key::z | Key::Z if ctrl && shift => {
@@ -555,6 +675,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                     }
                     if let Some(top) = state.borrow().calc.top() {
                         copy_to_clipboard(&top.to_string());
+                        ui.show_copied();
                     }
                     glib::Propagation::Stop
                 }
@@ -575,7 +696,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
 }
 
 fn handle_stack_action(
-    res: Result<(), fullstack_core::CalcError>,
+    res: Result<(), CalcError>,
     st: &AppState,
     win: &ApplicationWindow,
     ui: &UiHandles,
@@ -633,7 +754,72 @@ fn schedule_scroll_to_bottom(
     });
 }
 
-fn refresh_stack(calc: &Calculator, stack_box: &GtkBox) {
+fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
+    calc.vars()
+        .iter()
+        .map(|(name, val)| (name.clone(), format_value_inline(calc, val)))
+        .collect()
+}
+
+fn apply_tab_completion(
+    entry: &Entry,
+    current: &str,
+    vars: &[&str],
+    reverse: bool,
+    tab_state: &Rc<RefCell<Option<TabCompletion>>>,
+    completing: &Rc<Cell<bool>>,
+) {
+    let mut state = tab_state.borrow_mut();
+    let replacement = if let Some(ref mut comp) = *state {
+        if comp.candidates.is_empty() {
+            return;
+        }
+        let len = comp.candidates.len();
+        comp.index = if reverse {
+            (comp.index + len - 1) % len
+        } else {
+            (comp.index + 1) % len
+        };
+        Some((comp.token_start, comp.candidates[comp.index].clone()))
+    } else {
+        // Extract trailing non-whitespace token.
+        let token_start = current
+            .rfind(char::is_whitespace)
+            .map(|i| i + current[i..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(0);
+        let prefix = &current[token_start..];
+        let candidates = complete_prefix(prefix, vars);
+        if candidates.is_empty() {
+            None
+        } else {
+            let first = candidates[0].clone();
+            *state = Some(TabCompletion {
+                token_start,
+                candidates,
+                index: 0,
+            });
+            Some((token_start, first))
+        }
+    };
+    drop(state);
+
+    if let Some((start, candidate)) = replacement {
+        let mut next = String::with_capacity(start + candidate.len());
+        next.push_str(&current[..start]);
+        next.push_str(&candidate);
+        completing.set(true);
+        entry.set_text(&next);
+        entry.set_position(-1);
+        completing.set(false);
+    }
+}
+
+fn refresh_stack(
+    calc: &Calculator,
+    stack_box: &GtkBox,
+    mode_bar: &ModeBar,
+    on_action: &Rc<dyn Fn(ModeAction)>,
+) {
     while let Some(child) = stack_box.first_child() {
         stack_box.remove(&child);
     }
@@ -642,26 +828,19 @@ fn refresh_stack(calc: &Calculator, stack_box: &GtkBox) {
     let len = items.len();
     for (idx, value) in items.iter().enumerate() {
         let level = len - idx;
-        let row = build_stack_row(calc, level, value, level == 1);
+        let row = build_stack_row(calc, level, value, level == 1, mode_bar, on_action);
         stack_box.append(&row);
     }
 }
 
-fn refresh_pills(calc: &Calculator, pills_box: &GtkBox) {
-    while let Some(child) = pills_box.first_child() {
-        pills_box.remove(&child);
-    }
-
-    let pills = calc.status_pills();
-    pills_box.set_visible(!pills.is_empty());
-    for text in pills {
-        let pill = Label::new(Some(&text));
-        pill.add_css_class("status-pill");
-        pills_box.append(&pill);
-    }
-}
-
-fn build_stack_row(calc: &Calculator, level: usize, value: &Value, is_tos: bool) -> GtkBox {
+fn build_stack_row(
+    calc: &Calculator,
+    level: usize,
+    value: &Value,
+    is_tos: bool,
+    mode_bar: &ModeBar,
+    on_action: &Rc<dyn Fn(ModeAction)>,
+) -> GtkBox {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.add_css_class("stack-row");
     if is_tos {
@@ -708,15 +887,130 @@ fn build_stack_row(calc: &Calculator, level: usize, value: &Value, is_tos: bool)
 
     row.append(&value_box);
 
-    // Clicking a stack row copies its raw pasteable value (no thousands separators).
-    let copy_text = value.to_string();
-    let click = GestureClick::new();
-    click.connect_released(move |_, _, _, _| {
-        copy_to_clipboard(&copy_text);
-    });
-    row.add_controller(click);
+    let raw_text = value.to_string();
+    let formatted_text = format_value_inline(calc, value);
+
+    // Left-click copies raw pasteable value with brief visual feedback.
+    {
+        let copy_text = raw_text.clone();
+        let row_ref = row.clone();
+        let bar = mode_bar.clone();
+        let click = GestureClick::new();
+        click.set_button(1);
+        click.connect_released(move |_, _, _, _| {
+            copy_to_clipboard(&copy_text);
+            bar.show_copied();
+            flash_copied_row(&row_ref);
+        });
+        row.add_controller(click);
+    }
+
+    // Right-click opens a compact context menu for copy / pick / drop.
+    {
+        let row_ref = row.clone();
+        let bar = mode_bar.clone();
+        let cb = Rc::clone(on_action);
+        let rclick = GestureClick::new();
+        rclick.set_button(3);
+        rclick.connect_pressed(move |_, _, x, y| {
+            let pop = Popover::new();
+            pop.add_css_class("mode-popover");
+            pop.set_has_arrow(false);
+            pop.set_parent(&row_ref);
+            pop.set_pointing_to(Some(&Rectangle::new(x as i32, y as i32, 1, 1)));
+
+            let menu = GtkBox::new(Orientation::Vertical, 2);
+
+            let copy_raw_btn = build_context_item("Copy value");
+            {
+                let text = raw_text.clone();
+                let bar = bar.clone();
+                let row_f = row_ref.clone();
+                let p = pop.clone();
+                copy_raw_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    copy_to_clipboard(&text);
+                    bar.show_copied();
+                    flash_copied_row(&row_f);
+                });
+            }
+            menu.append(&copy_raw_btn);
+
+            if formatted_text != raw_text {
+                let copy_fmt_btn = build_context_item("Copy formatted");
+                let text = formatted_text.clone();
+                let bar = bar.clone();
+                let row_f = row_ref.clone();
+                let p = pop.clone();
+                copy_fmt_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    copy_to_clipboard(&text);
+                    bar.show_copied();
+                    flash_copied_row(&row_f);
+                });
+                menu.append(&copy_fmt_btn);
+            }
+
+            menu.append(&Separator::new(Orientation::Horizontal));
+
+            let pick_btn = build_context_item("Pick to top");
+            {
+                let cb = Rc::clone(&cb);
+                let p = pop.clone();
+                pick_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    let cb = Rc::clone(&cb);
+                    glib::idle_add_local_once(move || {
+                        cb(ModeAction::EvalCommand(format!("{level} pick")));
+                    });
+                });
+            }
+            menu.append(&pick_btn);
+
+            if is_tos {
+                let drop_btn = build_context_item("Drop");
+                let cb = Rc::clone(&cb);
+                let p = pop.clone();
+                drop_btn.connect_clicked(move |_| {
+                    p.popdown();
+                    let cb = Rc::clone(&cb);
+                    glib::idle_add_local_once(move || {
+                        cb(ModeAction::EvalCommand("drop".to_string()));
+                    });
+                });
+                menu.append(&drop_btn);
+            }
+
+            pop.set_child(Some(&menu));
+            pop.connect_closed(|p| {
+                let p = p.clone();
+                glib::idle_add_local_once(move || {
+                    p.unparent();
+                });
+            });
+            pop.popup();
+        });
+        row.add_controller(rclick);
+    }
 
     row
+}
+
+fn build_context_item(label: &str) -> Button {
+    let lbl = Label::new(Some(label));
+    lbl.set_halign(Align::Start);
+    let btn = Button::builder().focus_on_click(false).child(&lbl).build();
+    btn.add_css_class("flat");
+    btn.add_css_class("mode-menu-item");
+    btn
+}
+
+fn flash_copied_row(row: &GtkBox) {
+    row.add_css_class("stack-row-copied");
+    let row_ref = row.clone();
+    glib::timeout_add_local_once(Duration::from_millis(220), move || {
+        row_ref.remove_css_class("stack-row-copied");
+    });
 }
 
 fn copy_to_clipboard(text: &str) {

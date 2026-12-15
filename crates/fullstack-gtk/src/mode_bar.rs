@@ -1,0 +1,472 @@
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use fullstack_core::{AngleMode, Calculator, NumberBase, NumberFormat, Value};
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{
+    Align, ArrowType, Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, Separator,
+    Widget,
+};
+
+/// User action triggered from the top mode bar or its popovers.
+#[derive(Debug, Clone)]
+pub enum ModeAction {
+    EvalCommand(String),
+    Undo,
+    Redo,
+    Clear,
+    CopyTop,
+    OpenHelp,
+}
+
+#[derive(Clone)]
+pub struct ModeBar {
+    container: GtkBox,
+    base_btn: MenuButton,
+    base_items: Vec<(NumberBase, Button)>,
+    format_btn: MenuButton,
+    format_items: Vec<(NumberFormat, Button)>,
+    sep_btn: Button,
+    angle_btn: MenuButton,
+    angle_items: Vec<(AngleMode, Button)>,
+    vars_popover: Popover,
+    vars_list: GtkBox,
+    copy_toast: Label,
+    toast_gen: Rc<Cell<u64>>,
+    undo_btn: Button,
+    redo_btn: Button,
+    clear_btn: Button,
+    copy_top_btn: Button,
+    on_action: Rc<dyn Fn(ModeAction)>,
+}
+
+impl ModeBar {
+    pub fn new(on_action: Rc<dyn Fn(ModeAction)>) -> Self {
+        let container = GtkBox::new(Orientation::Horizontal, 4);
+        container.add_css_class("mode-bar");
+
+        // --- Number Base pill + popover ---
+        let base_popover = Popover::new();
+        base_popover.add_css_class("mode-popover");
+        let base_box = GtkBox::new(Orientation::Vertical, 2);
+        let mut base_items = Vec::new();
+        for (base, label, cmd) in [
+            (NumberBase::Dec, "Decimal", "dec"),
+            (NumberBase::Hex, "Hexadecimal", "hex"),
+            (NumberBase::Bin, "Binary", "bin"),
+            (NumberBase::Oct, "Octal", "oct"),
+        ] {
+            let btn = build_menu_item(label, cmd);
+            let cb = Rc::clone(&on_action);
+            let pop = base_popover.clone();
+            btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+            });
+            base_box.append(&btn);
+            base_items.push((base, btn));
+        }
+        base_popover.set_child(Some(&base_box));
+
+        let base_btn = MenuButton::builder()
+            .label("DEC")
+            .direction(ArrowType::None)
+            .popover(&base_popover)
+            .has_frame(false)
+            .focus_on_click(false)
+            .build();
+        base_btn.add_css_class("mode-pill");
+
+        // --- Number Format pill + popover ---
+        let format_popover = Popover::new();
+        format_popover.add_css_class("mode-popover");
+        let format_box = GtkBox::new(Orientation::Vertical, 2);
+        let mut format_items = Vec::new();
+        for (fmt, label, cmd) in [
+            (NumberFormat::Normal, "Normal", "norm"),
+            (NumberFormat::Fixed(0), "Fixed 0", "0 fix"),
+            (NumberFormat::Fixed(2), "Fixed 2", "2 fix"),
+            (NumberFormat::Fixed(4), "Fixed 4", "4 fix"),
+            (NumberFormat::Scientific, "Scientific", "sci"),
+            (NumberFormat::Engineering, "Engineering", "eng"),
+        ] {
+            let btn = build_menu_item(label, cmd);
+            let cb = Rc::clone(&on_action);
+            let pop = format_popover.clone();
+            btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+            });
+            format_box.append(&btn);
+            format_items.push((fmt, btn));
+        }
+
+        format_box.append(&Separator::new(Orientation::Horizontal));
+        let sep_btn = build_menu_item("Thousands (,)", "sep");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = format_popover.clone();
+            sep_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::EvalCommand("sep".to_string()));
+            });
+        }
+        format_box.append(&sep_btn);
+        format_popover.set_child(Some(&format_box));
+
+        let format_btn = MenuButton::builder()
+            .label("NORM")
+            .direction(ArrowType::None)
+            .popover(&format_popover)
+            .has_frame(false)
+            .focus_on_click(false)
+            .build();
+        format_btn.add_css_class("mode-pill");
+
+        // --- Angle mode pill + popover ---
+        let angle_popover = Popover::new();
+        angle_popover.add_css_class("mode-popover");
+        let angle_box = GtkBox::new(Orientation::Vertical, 2);
+        let mut angle_items = Vec::new();
+        for (mode, label, cmd) in [
+            (AngleMode::Radians, "Radians", "rad"),
+            (AngleMode::Degrees, "Degrees", "deg"),
+            (AngleMode::Gradians, "Gradians", "grad"),
+        ] {
+            let btn = build_menu_item(label, cmd);
+            let cb = Rc::clone(&on_action);
+            let pop = angle_popover.clone();
+            btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.to_string()));
+            });
+            angle_box.append(&btn);
+            angle_items.push((mode, btn));
+        }
+        angle_popover.set_child(Some(&angle_box));
+
+        let angle_btn = MenuButton::builder()
+            .label("RAD")
+            .direction(ArrowType::None)
+            .popover(&angle_popover)
+            .has_frame(false)
+            .focus_on_click(false)
+            .build();
+        angle_btn.add_css_class("mode-pill");
+
+        // --- Variables pill + popover (always visible) ---
+        let vars_popover = Popover::new();
+        vars_popover.add_css_class("mode-popover");
+        let vars_list = GtkBox::new(Orientation::Vertical, 2);
+        vars_popover.set_child(Some(&vars_list));
+
+        let vars_btn = MenuButton::builder()
+            .label("VARS")
+            .direction(ArrowType::None)
+            .popover(&vars_popover)
+            .has_frame(false)
+            .focus_on_click(false)
+            .build();
+        vars_btn.add_css_class("mode-pill");
+
+        // --- Spacer + transient copy toast ---
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+
+        let copy_toast = Label::new(Some("Copied"));
+        copy_toast.add_css_class("copy-toast");
+        copy_toast.set_visible(false);
+        let toast_gen = Rc::new(Cell::new(0u64));
+
+        // --- Overflow menu (☰) ---
+        let menu_popover = Popover::new();
+        menu_popover.add_css_class("mode-popover");
+        let menu_box = GtkBox::new(Orientation::Vertical, 2);
+
+        let undo_btn = build_menu_item("Undo", "Ctrl+Z");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = menu_popover.clone();
+            undo_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::Undo);
+            });
+        }
+
+        let redo_btn = build_menu_item("Redo", "Ctrl+Y");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = menu_popover.clone();
+            redo_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::Redo);
+            });
+        }
+
+        let copy_top_btn = build_menu_item("Copy Top", "Ctrl+C");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = menu_popover.clone();
+            copy_top_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::CopyTop);
+            });
+        }
+
+        let clear_btn = build_menu_item("Clear Stack", "Ctrl+L");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = menu_popover.clone();
+            clear_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::Clear);
+            });
+        }
+
+        let help_menu_btn = build_menu_item("Quick Reference", "F1");
+        {
+            let cb = Rc::clone(&on_action);
+            let pop = menu_popover.clone();
+            help_menu_btn.connect_clicked(move |_| {
+                pop.popdown();
+                dispatch_deferred(&cb, ModeAction::OpenHelp);
+            });
+        }
+
+        menu_box.append(&undo_btn);
+        menu_box.append(&redo_btn);
+        menu_box.append(&Separator::new(Orientation::Horizontal));
+        menu_box.append(&copy_top_btn);
+        menu_box.append(&clear_btn);
+        menu_box.append(&Separator::new(Orientation::Horizontal));
+        menu_box.append(&help_menu_btn);
+        menu_popover.set_child(Some(&menu_box));
+
+        let menu_btn = MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .direction(ArrowType::None)
+            .popover(&menu_popover)
+            .has_frame(false)
+            .focus_on_click(false)
+            .build();
+        menu_btn.add_css_class("mode-icon-btn");
+
+        container.append(&base_btn);
+        container.append(&format_btn);
+        container.append(&angle_btn);
+        container.append(&vars_btn);
+        container.append(&spacer);
+        container.append(&copy_toast);
+        container.append(&menu_btn);
+
+        Self {
+            container,
+            base_btn,
+            base_items,
+            format_btn,
+            format_items,
+            sep_btn,
+            angle_btn,
+            angle_items,
+            vars_popover,
+            vars_list,
+            copy_toast,
+            toast_gen,
+            undo_btn,
+            redo_btn,
+            clear_btn,
+            copy_top_btn,
+            on_action,
+        }
+    }
+
+    pub fn widget(&self) -> &GtkBox {
+        &self.container
+    }
+
+    pub fn refresh(&self, calc: &Calculator) {
+        let opts = calc.format_options();
+
+        // Base pill
+        let base_label = match opts.number_base {
+            NumberBase::Dec => "DEC",
+            NumberBase::Hex => "HEX",
+            NumberBase::Bin => "BIN",
+            NumberBase::Oct => "OCT",
+        };
+        self.base_btn.set_label(base_label);
+        for (base, btn) in &self.base_items {
+            set_css_class(btn, "mode-menu-item-active", *base == opts.number_base);
+        }
+
+        // Format pill
+        let base_fmt = match opts.number_format {
+            NumberFormat::Normal => "NORM".to_string(),
+            NumberFormat::Fixed(n) => format!("FIX {n}"),
+            NumberFormat::Scientific => "SCI".to_string(),
+            NumberFormat::Engineering => "ENG".to_string(),
+        };
+        let fmt_label = if opts.thousands_sep {
+            format!("{base_fmt} ,")
+        } else {
+            base_fmt
+        };
+        self.format_btn.set_label(&fmt_label);
+        for (fmt, btn) in &self.format_items {
+            set_css_class(btn, "mode-menu-item-active", *fmt == opts.number_format);
+        }
+        set_css_class(&self.sep_btn, "mode-menu-item-active", opts.thousands_sep);
+
+        // Angle pill
+        let angle_mode = calc.angle_mode();
+        let angle_label = match angle_mode {
+            AngleMode::Radians => "RAD",
+            AngleMode::Degrees => "DEG",
+            AngleMode::Gradians => "GRAD",
+        };
+        self.angle_btn.set_label(angle_label);
+        for (mode, btn) in &self.angle_items {
+            set_css_class(btn, "mode-menu-item-active", *mode == angle_mode);
+        }
+
+        // Variables popover list
+        let vars = calc.vars();
+        while let Some(child) = self.vars_list.first_child() {
+            self.vars_list.remove(&child);
+        }
+        if vars.is_empty() {
+            let empty_box = GtkBox::new(Orientation::Vertical, 2);
+            empty_box.add_css_class("vars-empty");
+            let msg = Label::new(Some("No variables defined"));
+            msg.set_halign(Align::Start);
+            let hint = Label::new(Some("e.g. 42 'x store"));
+            hint.add_css_class("mode-menu-hint");
+            hint.set_halign(Align::Start);
+            empty_box.append(&msg);
+            empty_box.append(&hint);
+            self.vars_list.append(&empty_box);
+        }
+        for (name, val) in vars {
+            let formatted = format_value_inline(calc, val);
+            let row = GtkBox::new(Orientation::Horizontal, 4);
+            row.add_css_class("var-row");
+
+            let recall_btn = Button::builder()
+                .focus_on_click(false)
+                .hexpand(true)
+                .build();
+            recall_btn.add_css_class("flat");
+            recall_btn.add_css_class("mode-menu-item");
+
+            let inner = GtkBox::new(Orientation::Horizontal, 10);
+            let name_lbl = Label::new(Some(&format!("'{name}")));
+            name_lbl.add_css_class("var-name");
+            name_lbl.set_halign(Align::Start);
+
+            let val_lbl = Label::new(Some(&formatted));
+            val_lbl.add_css_class("var-value");
+            val_lbl.set_halign(Align::End);
+            val_lbl.set_hexpand(true);
+
+            inner.append(&name_lbl);
+            inner.append(&val_lbl);
+            recall_btn.set_child(Some(&inner));
+
+            {
+                let cb = Rc::clone(&self.on_action);
+                let pop = self.vars_popover.clone();
+                let cmd = format!("'{name} load");
+                recall_btn.connect_clicked(move |_| {
+                    pop.popdown();
+                    dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.clone()));
+                });
+            }
+
+            let del_btn = Button::builder().label("×").focus_on_click(false).build();
+            del_btn.add_css_class("flat");
+            del_btn.add_css_class("var-delete-btn");
+            {
+                let cb = Rc::clone(&self.on_action);
+                let pop = self.vars_popover.clone();
+                let cmd = format!("'{name} del");
+                del_btn.connect_clicked(move |_| {
+                    pop.popdown();
+                    dispatch_deferred(&cb, ModeAction::EvalCommand(cmd.clone()));
+                });
+            }
+
+            row.append(&recall_btn);
+            row.append(&del_btn);
+            self.vars_list.append(&row);
+        }
+
+        // Menu actions sensitivity
+        self.undo_btn.set_sensitive(calc.can_undo());
+        self.redo_btn.set_sensitive(calc.can_redo());
+        let has_stack = !calc.stack().is_empty();
+        self.clear_btn.set_sensitive(has_stack);
+        self.copy_top_btn.set_sensitive(has_stack);
+    }
+
+    pub fn show_copied(&self) {
+        let next_gen = self.toast_gen.get().wrapping_add(1);
+        self.toast_gen.set(next_gen);
+        self.copy_toast.set_visible(true);
+
+        let toast = self.copy_toast.clone();
+        let gen_cell = Rc::clone(&self.toast_gen);
+        glib::timeout_add_local_once(Duration::from_millis(1200), move || {
+            if gen_cell.get() == next_gen {
+                toast.set_visible(false);
+            }
+        });
+    }
+}
+
+/// Defer popover-triggered actions onto the main loop so `Popover::popdown` finishes
+/// releasing its GTK4/Wayland modal grab before widgets are rebuilt or hidden.
+fn dispatch_deferred(cb: &Rc<dyn Fn(ModeAction)>, action: ModeAction) {
+    let cb = Rc::clone(cb);
+    glib::idle_add_local_once(move || {
+        cb(action);
+    });
+}
+
+fn build_menu_item(title: &str, hint: &str) -> Button {
+    let row = GtkBox::new(Orientation::Horizontal, 16);
+    let title_lbl = Label::new(Some(title));
+    title_lbl.set_halign(Align::Start);
+    title_lbl.set_hexpand(true);
+
+    let hint_lbl = Label::new(Some(hint));
+    hint_lbl.add_css_class("mode-menu-hint");
+    hint_lbl.set_halign(Align::End);
+
+    row.append(&title_lbl);
+    row.append(&hint_lbl);
+
+    let btn = Button::builder().focus_on_click(false).child(&row).build();
+    btn.add_css_class("flat");
+    btn.add_css_class("mode-menu-item");
+    btn
+}
+
+fn set_css_class(widget: &impl IsA<Widget>, class: &str, enabled: bool) {
+    if enabled {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
+    }
+}
+
+pub fn format_value_inline(calc: &Calculator, value: &Value) -> String {
+    let (num, unit) = calc.format_value(value);
+    match (num.is_empty(), unit) {
+        (false, None) => num,
+        (false, Some(u)) => format!("{num} {u}"),
+        (true, Some(u)) => u,
+        (true, None) => value.to_string(),
+    }
+}

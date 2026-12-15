@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 /// Category of an item in the quick-reference catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceKind {
@@ -521,6 +523,14 @@ pub const CATALOG: &[ReferenceEntry] = &[
         "",
         "",
         "Degrees mode for bare trig scalars",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Modes",
+        "grad",
+        "",
+        "",
+        "Gradians mode for bare trig scalars",
     ),
     // --- Variables ---
     entry(
@@ -1346,4 +1356,181 @@ pub fn search_entries(query: &str) -> Vec<&'static ReferenceEntry> {
 
     scored.sort_by_key(|&(rank, idx, _)| (rank, idx));
     scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
+/// Return completion candidates for a partial input token (`prefix`) using the static catalog
+/// and currently bound variable names (`vars`).
+///
+/// Supports:
+/// - Plain commands, constants, units, and variable names (`cels` -> `celsius`, `sim` -> `simplify`)
+/// - Quoted variable identifiers (`'ta` -> `'tax`)
+/// - Glued numeric-unit literals (`300cels` -> `300celsius`)
+pub fn complete_prefix(prefix: &str, vars: &[&str]) -> Vec<String> {
+    if prefix.is_empty() {
+        return Vec::new();
+    }
+
+    // Quoted variable identifier: `'foo`
+    if let Some(var_prefix) = prefix.strip_prefix('\'') {
+        let var_lc = var_prefix.to_ascii_lowercase();
+        let mut matches: Vec<(u8, usize, String)> = Vec::new();
+        for &v in vars {
+            if v.starts_with(var_prefix) {
+                matches.push((0, v.len(), format!("'{v}")));
+            } else if v.to_ascii_lowercase().starts_with(&var_lc) {
+                matches.push((1, v.len(), format!("'{v}")));
+            }
+        }
+        matches.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+        matches.dedup_by(|a, b| a.2 == b.2);
+        return matches.into_iter().map(|(_, _, s)| s).collect();
+    }
+
+    // Glued numeric-unit literal: e.g. `300cels` -> `("300", "cels")`
+    if let Some((num_part, unit_part)) = split_glued_unit_prefix(prefix) {
+        let unit_lc = unit_part.to_ascii_lowercase();
+        let mut best: BTreeMap<String, u8> = BTreeMap::new();
+        for item in CATALOG.iter().filter(|e| e.kind == ReferenceKind::Unit) {
+            collect_token_matches(item.name, unit_part, &unit_lc, &mut best);
+            for alias in item.aliases.split(',').map(str::trim) {
+                collect_token_matches(alias, unit_part, &unit_lc, &mut best);
+            }
+        }
+        let mut scored: Vec<(u8, usize, String)> = best
+            .into_iter()
+            .map(|(tok, rank)| (rank, tok.len(), format!("{num_part}{tok}")))
+            .collect();
+        scored.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+        return scored.into_iter().map(|(_, _, s)| s).collect();
+    }
+
+    // Standard identifier token (commands, constants, units, variables).
+    let first_ch = prefix.chars().next().unwrap_or('\0');
+    if !first_ch.is_ascii_alphabetic() && first_ch != '_' {
+        return Vec::new();
+    }
+
+    let prefix_lc = prefix.to_ascii_lowercase();
+    let mut best: BTreeMap<String, u8> = BTreeMap::new();
+
+    for &v in vars {
+        collect_token_matches(v, prefix, &prefix_lc, &mut best);
+    }
+    for item in CATALOG.iter().filter(|e| e.kind != ReferenceKind::Shortcut) {
+        collect_token_matches(item.name, prefix, &prefix_lc, &mut best);
+        for alias in item.aliases.split(',').map(str::trim) {
+            collect_token_matches(alias, prefix, &prefix_lc, &mut best);
+        }
+    }
+
+    let mut scored: Vec<(u8, usize, String)> = best
+        .into_iter()
+        .map(|(tok, rank)| (rank, tok.len(), tok))
+        .collect();
+    scored.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    scored.into_iter().map(|(_, _, s)| s).collect()
+}
+
+fn collect_token_matches(
+    candidate: &str,
+    prefix: &str,
+    prefix_lc: &str,
+    best: &mut BTreeMap<String, u8>,
+) {
+    if candidate.is_empty() || candidate.contains(char::is_whitespace) {
+        return;
+    }
+    let first = candidate.chars().next().unwrap_or('\0');
+    if !first.is_ascii_alphabetic() && first != '_' {
+        return;
+    }
+    let rank = if candidate.starts_with(prefix) {
+        0
+    } else if candidate.to_ascii_lowercase().starts_with(prefix_lc) {
+        1
+    } else {
+        return;
+    };
+    best.entry(candidate.to_string())
+        .and_modify(|r| {
+            if rank < *r {
+                *r = rank;
+            }
+        })
+        .or_insert(rank);
+}
+
+fn split_glued_unit_prefix(token: &str) -> Option<(&str, &str)> {
+    // Exclude radix literals like 0xff, 0b101, 0o755.
+    if token.starts_with("0x")
+        || token.starts_with("0X")
+        || token.starts_with("0b")
+        || token.starts_with("0B")
+        || token.starts_with("0o")
+        || token.starts_with("0O")
+    {
+        return None;
+    }
+
+    let bytes = token.as_bytes();
+    let mut i = 0;
+    if bytes.first() == Some(&b'-') || bytes.first() == Some(&b'+') {
+        i += 1;
+    }
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() || b == b'_' {
+            saw_digit = true;
+            i += 1;
+        } else if b == b'.' && !saw_dot {
+            saw_dot = true;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+
+    if !saw_digit || i >= bytes.len() {
+        return None;
+    }
+    let unit_part = &token[i..];
+    if unit_part.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some((&token[..i], unit_part))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completes_commands_units_and_vars() {
+        let sim = complete_prefix("sim", &[]);
+        assert_eq!(sim.first().map(String::as_str), Some("simplify"));
+
+        let cels = complete_prefix("cels", &[]);
+        assert!(cels.contains(&"celsius".to_string()));
+
+        let with_var = complete_prefix("ta", &["tax_rate"]);
+        assert!(with_var.contains(&"tax_rate".to_string()));
+        assert!(with_var.contains(&"tan".to_string()));
+    }
+
+    #[test]
+    fn completes_quoted_vars_and_glued_units() {
+        let quoted = complete_prefix("'ta", &["tax", "total"]);
+        assert_eq!(quoted, vec!["'tax".to_string()]);
+
+        let all_quoted = complete_prefix("'", &["b", "a"]);
+        assert_eq!(all_quoted, vec!["'a".to_string(), "'b".to_string()]);
+
+        let glued = complete_prefix("300cels", &[]);
+        assert_eq!(glued, vec!["300celsius".to_string()]);
+
+        assert!(complete_prefix("0xff", &[]).is_empty());
+    }
 }

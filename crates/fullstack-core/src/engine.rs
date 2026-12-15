@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 use std::fmt;
 
 use rust_decimal::Decimal;
@@ -18,6 +19,7 @@ pub enum AngleMode {
     #[default]
     Radians,
     Degrees,
+    Gradians,
 }
 
 /// One of the four stack value types in `fullstack`.
@@ -146,8 +148,10 @@ impl Calculator {
 
     pub fn status_pills(&self) -> Vec<String> {
         let mut pills = Vec::new();
-        if self.angle_mode == AngleMode::Degrees {
-            pills.push("DEG".to_string());
+        match self.angle_mode {
+            AngleMode::Radians => {}
+            AngleMode::Degrees => pills.push("DEG".to_string()),
+            AngleMode::Gradians => pills.push("GRAD".to_string()),
         }
         pills.extend(self.format_options.status_pills());
         pills
@@ -613,6 +617,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
         }
         Command::RadMode => {
             ctx.angle_mode = AngleMode::Radians;
+        }
+        Command::GradMode => {
+            ctx.angle_mode = AngleMode::Gradians;
         }
 
         // --- Variables ---
@@ -1122,6 +1129,7 @@ fn apply_trig(
             match angle_mode {
                 AngleMode::Radians => x,
                 AngleMode::Degrees => x.to_radians(),
+                AngleMode::Gradians => x * PI / 200.0,
             }
         }
         Value::Quantity(n, u) if u.dim == Dimension::ANGLE => {
@@ -1173,6 +1181,7 @@ fn apply_inv_trig(
     let out = match angle_mode {
         AngleMode::Radians => rad,
         AngleMode::Degrees => rad.to_degrees(),
+        AngleMode::Gradians => rad * 200.0 / PI,
     };
     let snapped = if out.abs() < 1e-14 { 0.0 } else { out };
     let dec = Decimal::from_f64(snapped).ok_or(CalcError::Overflow)?;
@@ -1218,6 +1227,7 @@ fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcEr
     let out = match angle_mode {
         AngleMode::Radians => rad,
         AngleMode::Degrees => rad.to_degrees(),
+        AngleMode::Gradians => rad * 200.0 / PI,
     };
     let snapped = if out.abs() < 1e-14 { 0.0 } else { out };
     let dec = Decimal::from_f64(snapped).ok_or(CalcError::Overflow)?;

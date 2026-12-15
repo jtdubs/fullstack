@@ -71,6 +71,7 @@ pub enum Command {
     Dec,
     DegMode,
     RadMode,
+    GradMode,
     // Variables
     Store,
     Load,
@@ -237,6 +238,7 @@ fn match_command(word: &str) -> Option<Command> {
         "dec" => Some(Command::Dec),
         "deg" => Some(Command::DegMode),
         "rad" => Some(Command::RadMode),
+        "grad" => Some(Command::GradMode),
         "store" | "sto" => Some(Command::Store),
         "load" | "ld" => Some(Command::Load),
         "vars" => Some(Command::Vars),

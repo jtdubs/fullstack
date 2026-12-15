@@ -2,6 +2,133 @@ window {
     font-family: monospace;
 }
 
+/* Slim top mode bar */
+.mode-bar {
+    padding: 4px 8px;
+    border-bottom: 1px solid alpha(currentColor, 0.10);
+}
+
+menubutton.mode-pill > button {
+    font-size: 0.78em;
+    font-weight: 700;
+    padding: 2px 8px;
+    min-height: 22px;
+    min-width: 0;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    opacity: 0.68;
+}
+
+menubutton.mode-pill > button:hover,
+menubutton.mode-pill > button:checked {
+    opacity: 1.0;
+    background-color: alpha(currentColor, 0.08);
+}
+
+menubutton.mode-icon-btn > button {
+    font-size: 0.9em;
+    padding: 2px 7px;
+    min-height: 22px;
+    min-width: 24px;
+    border: none;
+    border-radius: 4px;
+    box-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    opacity: 0.62;
+}
+
+menubutton.mode-icon-btn > button:hover,
+menubutton.mode-icon-btn > button:checked {
+    opacity: 1.0;
+    background-color: alpha(currentColor, 0.08);
+}
+
+popover.mode-popover > contents {
+    padding: 4px;
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+    border: 1px solid alpha(currentColor, 0.16);
+}
+
+popover.mode-popover > arrow {
+    background-color: @window_bg_color;
+    border: 1px solid alpha(currentColor, 0.16);
+}
+
+.vars-empty {
+    padding: 6px 10px;
+    font-size: 0.85em;
+    opacity: 0.7;
+}
+
+.mode-menu-item {
+    font-size: 0.88em;
+    padding: 4px 8px;
+    min-height: 24px;
+    border-radius: 4px;
+}
+
+.mode-menu-item:hover {
+    background-color: alpha(currentColor, 0.08);
+}
+
+.mode-menu-item-active {
+    background-color: alpha(@accent_bg_color, 0.16);
+    color: @accent_color;
+    font-weight: 700;
+}
+
+.mode-menu-hint {
+    font-size: 0.82em;
+    opacity: 0.55;
+}
+
+.var-row {
+    min-width: 170px;
+}
+
+.var-name {
+    font-style: italic;
+    color: @accent_color;
+    font-weight: 700;
+}
+
+.var-value {
+    opacity: 0.88;
+}
+
+.var-delete-btn {
+    padding: 2px 6px;
+    min-height: 24px;
+    min-width: 24px;
+    opacity: 0.55;
+    border-radius: 4px;
+}
+
+.var-delete-btn:hover {
+    opacity: 1.0;
+    color: @error_color;
+    background-color: alpha(@error_color, 0.12);
+}
+
+.copy-toast {
+    font-size: 0.76em;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background-color: alpha(@accent_bg_color, 0.22);
+    color: @accent_color;
+}
+
+.empty-watermark {
+    font-size: 0.85em;
+    opacity: 0.32;
+}
+
 .stack-container {
     padding: 6px 10px 4px 10px;
 }
@@ -14,6 +141,10 @@ window {
 
 .stack-row:hover {
     background-color: alpha(currentColor, 0.06);
+}
+
+.stack-row-copied {
+    background-color: alpha(@accent_bg_color, 0.24);
 }
 
 .tos-row {
@@ -79,19 +210,6 @@ window {
     font-size: 1.1em;
 }
 
-.status-pills {
-    margin-left: 6px;
-}
-
-.status-pill {
-    font-size: 0.78em;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background-color: alpha(@accent_bg_color, 0.18);
-    color: @accent_color;
-}
-
 /* Quick-reference overlay (F1 / Ctrl+? / help [query]) */
 .help-backdrop {
     background-color: alpha(#000000, 0.45);
@@ -137,6 +255,10 @@ window {
 
 .help-row:hover {
     background-color: alpha(currentColor, 0.07);
+}
+
+.help-row-selected {
+    background-color: alpha(@accent_bg_color, 0.16);
 }
 
 .help-item-name {

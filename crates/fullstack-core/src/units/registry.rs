@@ -456,7 +456,7 @@ fn build_registry() -> UnitRegistry {
     register_aliases(
         &mut map,
         single_unit("grad", Dimension::ANGLE, pi / dec("200")),
-        &["grad"],
+        &["grad", "gradian", "gradians"],
     );
 
     // --- SI Base (Current, Amount, Luminosity) & Derived Physics ---
