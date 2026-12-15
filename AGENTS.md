@@ -19,6 +19,7 @@ Core capabilities:
 - **Documentation Map**: [docs/README.md](docs/README.md)
 - **Architecture**: [docs/architecture.md](docs/architecture.md)
 - **Grammar & Units**: [docs/grammar-and-units.md](docs/grammar-and-units.md)
+- **Roadmap**: [docs/roadmap.md](docs/roadmap.md)
 
 ## Architectural Rules (Non-Negotiable)
 
