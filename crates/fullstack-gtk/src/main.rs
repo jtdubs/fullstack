@@ -12,9 +12,9 @@ use gtk4::gdk::{self, Key, ModifierType};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
-    GestureClick, Label, Orientation, Overlay, PolicyType, PropagationPhase, ScrolledWindow,
-    Settings,
+    Adjustment, Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry,
+    EventControllerKey, GestureClick, Label, Orientation, Overlay, PolicyType, PropagationPhase,
+    ScrolledWindow, Settings,
 };
 use help_overlay::HelpOverlay;
 use session::PersistedSession;
@@ -128,12 +128,20 @@ struct UiHandles {
     error_label: Label,
     pills_box: GtkBox,
     pinned_to_bottom: Rc<Cell<bool>>,
+    adjusting: Rc<Cell<bool>>,
+    scroll_pending: Rc<Cell<bool>>,
 }
 
 impl UiHandles {
     fn refresh(&self, calc: &Calculator) {
         self.pinned_to_bottom.set(true);
-        refresh_stack(calc, &self.stack_box, &self.scrolled);
+        refresh_stack(calc, &self.stack_box);
+        schedule_scroll_to_bottom(
+            &self.scrolled.vadjustment(),
+            &self.pinned_to_bottom,
+            &self.adjusting,
+            &self.scroll_pending,
+        );
         refresh_pills(calc, &self.pills_box);
     }
 
@@ -260,10 +268,13 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         .child(&stack_box)
         .build();
 
-    // Keep TOS anchored to the bottom across vertical window resizes while the user
-    // hasn't manually scrolled up into older stack history.
+    // Keep TOS anchored to the bottom across stack updates and vertical window resizes
+    // while the user hasn't manually scrolled up into older stack history.
+    // Defer `set_value` onto the main loop because `changed` fires inside `GtkViewport`'s
+    // `size_allocate`, where a synchronous `queue_allocate` from `value-changed` is dropped.
     let pinned_to_bottom = Rc::new(Cell::new(true));
     let adjusting = Rc::new(Cell::new(false));
+    let scroll_pending = Rc::new(Cell::new(false));
     {
         let vadj = scrolled.vadjustment();
         let pinned = Rc::clone(&pinned_to_bottom);
@@ -278,13 +289,12 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
 
         let pinned = Rc::clone(&pinned_to_bottom);
         let adj_guard = Rc::clone(&adjusting);
+        let pending = Rc::clone(&scroll_pending);
         vadj.connect_changed(move |adj| {
             if pinned.get() {
                 let target = (adj.upper() - adj.page_size()).max(0.0);
                 if (adj.value() - target).abs() > 0.5 {
-                    adj_guard.set(true);
-                    adj.set_value(target);
-                    adj_guard.set(false);
+                    schedule_scroll_to_bottom(adj, &pinned, &adj_guard, &pending);
                 }
             }
         });
@@ -299,10 +309,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     error_label.set_visible(false);
 
     // Single-line command input + inline status pills (only visible when non-default).
-    let entry = Entry::builder()
-        .hexpand(true)
-        .placeholder_text("5 3 + 2 *   |   3 mi hr / * km hr / to   |   F1 help")
-        .build();
+    let entry = Entry::builder().hexpand(true).build();
     entry.add_css_class("command-entry");
 
     let pills_box = GtkBox::new(Orientation::Horizontal, 4);
@@ -331,6 +338,8 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         error_label,
         pills_box,
         pinned_to_bottom,
+        adjusting,
+        scroll_pending,
     };
 
     let window = ApplicationWindow::builder()
@@ -597,7 +606,34 @@ fn parse_help_command(input: &str) -> Option<&str> {
     None
 }
 
-fn refresh_stack(calc: &Calculator, stack_box: &GtkBox, scrolled: &ScrolledWindow) {
+fn schedule_scroll_to_bottom(
+    vadj: &Adjustment,
+    pinned: &Rc<Cell<bool>>,
+    adjusting: &Rc<Cell<bool>>,
+    scroll_pending: &Rc<Cell<bool>>,
+) {
+    if scroll_pending.replace(true) {
+        return;
+    }
+    let vadj = vadj.clone();
+    let pinned = Rc::clone(pinned);
+    let adjusting = Rc::clone(adjusting);
+    let pending = Rc::clone(scroll_pending);
+    glib::idle_add_local_once(move || {
+        pending.set(false);
+        if !pinned.get() {
+            return;
+        }
+        let target = (vadj.upper() - vadj.page_size()).max(0.0);
+        if (vadj.value() - target).abs() > 0.5 {
+            adjusting.set(true);
+            vadj.set_value(target);
+            adjusting.set(false);
+        }
+    });
+}
+
+fn refresh_stack(calc: &Calculator, stack_box: &GtkBox) {
     while let Some(child) = stack_box.first_child() {
         stack_box.remove(&child);
     }
@@ -609,12 +645,6 @@ fn refresh_stack(calc: &Calculator, stack_box: &GtkBox, scrolled: &ScrolledWindo
         let row = build_stack_row(calc, level, value, level == 1);
         stack_box.append(&row);
     }
-
-    // Keep top-of-stack scrolled into view at the bottom.
-    let vadj = scrolled.vadjustment();
-    glib::idle_add_local_once(move || {
-        vadj.set_value((vadj.upper() - vadj.page_size()).max(0.0));
-    });
 }
 
 fn refresh_pills(calc: &Calculator, pills_box: &GtkBox) {
