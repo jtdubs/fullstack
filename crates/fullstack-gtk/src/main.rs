@@ -1,14 +1,23 @@
+mod config;
+mod help_overlay;
+mod session;
+
 use std::cell::{Cell, RefCell};
+use std::fs;
 use std::rc::Rc;
 
+use config::Config;
 use fullstack_core::{Calculator, Value};
 use gtk4::gdk::{self, Key, ModifierType};
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
-    GestureClick, Label, Orientation, PolicyType, PropagationPhase, ScrolledWindow,
+    GestureClick, Label, Orientation, Overlay, PolicyType, PropagationPhase, ScrolledWindow,
+    Settings,
 };
+use help_overlay::HelpOverlay;
+use session::PersistedSession;
 
 const APP_ID: &str = "io.github.jtdubs.fullstack";
 
@@ -17,15 +26,37 @@ struct AppState {
     history: Vec<String>,
     history_idx: Option<usize>,
     draft: String,
+    persist_session: bool,
+    max_history: usize,
+    last_width: Option<i32>,
+    last_height: Option<i32>,
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn from_config_and_session(cfg: &Config, restored: Option<PersistedSession>) -> Self {
+        let (calc, history, last_width, last_height) = match restored {
+            Some(sess) if cfg.session.persist => (
+                Calculator::from_state(sess.calculator),
+                sess.history,
+                sess.window_width,
+                sess.window_height,
+            ),
+            _ => (
+                Calculator::with_defaults(cfg.defaults.format_options(), cfg.defaults.angle),
+                Vec::new(),
+                None,
+                None,
+            ),
+        };
         Self {
-            calc: Calculator::new(),
-            history: Vec::new(),
+            calc,
+            history,
             history_idx: None,
             draft: String::new(),
+            persist_session: cfg.session.persist,
+            max_history: cfg.session.max_history,
+            last_width,
+            last_height,
         }
     }
 
@@ -36,6 +67,10 @@ impl AppState {
         }
         if self.history.last().map(String::as_str) != Some(trimmed) {
             self.history.push(trimmed.to_string());
+            if self.history.len() > self.max_history {
+                let drop_count = self.history.len() - self.max_history;
+                self.history.drain(..drop_count);
+            }
         }
         self.history_idx = None;
         self.draft.clear();
@@ -68,6 +103,22 @@ impl AppState {
             Some(self.draft.clone())
         }
     }
+
+    fn save_if_enabled(&self, width: Option<i32>, height: Option<i32>) {
+        if !self.persist_session {
+            return;
+        }
+        let w = width.filter(|&v| v > 0).or(self.last_width);
+        let h = height.filter(|&v| v > 0).or(self.last_height);
+        let sess = PersistedSession::new(
+            self.calc.export_state(),
+            self.history.clone(),
+            self.max_history,
+            w,
+            h,
+        );
+        session::save_session(&sess);
+    }
 }
 
 #[derive(Clone)]
@@ -97,26 +148,102 @@ impl UiHandles {
 }
 
 fn main() -> glib::ExitCode {
+    let (cfg, cfg_warning) = Config::load();
+    if let Some(ref warn) = cfg_warning {
+        eprintln!("fullstack: {warn}");
+    }
+
+    let cfg = Rc::new(cfg);
+    let cfg_warning = Rc::new(cfg_warning);
+
     let app = Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| load_css());
-    app.connect_activate(build_ui);
+    {
+        let cfg = Rc::clone(&cfg);
+        app.connect_startup(move |_| load_css_and_theme(&cfg));
+    }
+    {
+        let cfg = Rc::clone(&cfg);
+        let cfg_warning = Rc::clone(&cfg_warning);
+        app.connect_activate(move |app| build_ui(app, &cfg, cfg_warning.as_deref()));
+    }
     app.run()
 }
 
-fn load_css() {
-    let provider = CssProvider::new();
-    provider.load_from_data(include_str!("style.css"));
-    if let Some(display) = gdk::Display::default() {
+fn load_css_and_theme(cfg: &Config) {
+    if let (Some(prefer_dark), Some(settings)) = (cfg.theme.prefer_dark(), Settings::default()) {
+        settings.set_gtk_application_prefer_dark_theme(prefer_dark);
+    }
+
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+
+    // 1. Built-in base CSS.
+    let base_provider = CssProvider::new();
+    base_provider.load_from_data(include_str!("style.css"));
+    gtk4::style_context_add_provider_for_display(
+        &display,
+        &base_provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+
+    // 2. Dynamic theme preset + font CSS from config.kdl.
+    let dyn_css = cfg.dynamic_css();
+    if !dyn_css.is_empty() {
+        let dyn_provider = CssProvider::new();
+        dyn_provider.load_from_data(&dyn_css);
         gtk4::style_context_add_provider_for_display(
             &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            &dyn_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
+    }
+
+    // 3. Optional user CSS override ($XDG_CONFIG_HOME/fullstack/style.css).
+    if let Some(user_css_path) = config::user_css_path() {
+        if user_css_path.exists() {
+            match fs::read_to_string(&user_css_path) {
+                Ok(css) => {
+                    let user_provider = CssProvider::new();
+                    user_provider.load_from_data(&css);
+                    gtk4::style_context_add_provider_for_display(
+                        &display,
+                        &user_provider,
+                        gtk4::STYLE_PROVIDER_PRIORITY_USER,
+                    );
+                }
+                Err(err) => {
+                    eprintln!(
+                        "fullstack: failed to read {}: {err}",
+                        user_css_path.display()
+                    );
+                }
+            }
+        }
     }
 }
 
-fn build_ui(app: &Application) {
-    let state = Rc::new(RefCell::new(AppState::new()));
+fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
+    let restored = if cfg.session.persist {
+        session::load_session()
+    } else {
+        None
+    };
+
+    let init_width = restored
+        .as_ref()
+        .and_then(|s| s.window_width)
+        .unwrap_or(cfg.window.width)
+        .max(cfg.window.min_width);
+    let init_height = restored
+        .as_ref()
+        .and_then(|s| s.window_height)
+        .unwrap_or(cfg.window.height)
+        .max(cfg.window.min_height);
+
+    let state = Rc::new(RefCell::new(AppState::from_config_and_session(
+        cfg, restored,
+    )));
 
     let root = GtkBox::new(Orientation::Vertical, 0);
 
@@ -174,7 +301,7 @@ fn build_ui(app: &Application) {
     // Single-line command input + inline status pills (only visible when non-default).
     let entry = Entry::builder()
         .hexpand(true)
-        .placeholder_text("5 3 + 2 *   |   3 mi hr / * km hr / to")
+        .placeholder_text("5 3 + 2 *   |   3 mi hr / * km hr / to   |   F1 help")
         .build();
     entry.add_css_class("command-entry");
 
@@ -192,6 +319,12 @@ fn build_ui(app: &Application) {
     root.append(&error_label);
     root.append(&input_box);
 
+    // Overlay container for the searchable quick-reference panel.
+    let help_overlay = HelpOverlay::new(&entry);
+    let overlay = Overlay::new();
+    overlay.set_child(Some(&root));
+    overlay.add_overlay(help_overlay.widget());
+
     let ui = UiHandles {
         stack_box,
         scrolled,
@@ -203,10 +336,47 @@ fn build_ui(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("fullstack")
-        .default_width(420)
-        .default_height(380)
-        .child(&root)
+        .decorated(cfg.window.decorations)
+        .default_width(init_width)
+        .default_height(init_height)
+        .child(&overlay)
         .build();
+    window.set_size_request(cfg.window.min_width, cfg.window.min_height);
+
+    // Save session (including window geometry) on close.
+    {
+        let state = Rc::clone(&state);
+        window.connect_close_request(move |win| {
+            let w = win.width();
+            let h = win.height();
+            state.borrow().save_if_enabled(Some(w), Some(h));
+            glib::Propagation::Proceed
+        });
+    }
+
+    // Window-level shortcut for toggling the quick-reference overlay (F1 / Ctrl+?).
+    {
+        let win_keys = EventControllerKey::new();
+        win_keys.set_propagation_phase(PropagationPhase::Capture);
+        let help = help_overlay.clone();
+        win_keys.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(ModifierType::CONTROL_MASK);
+            let shift = mods.contains(ModifierType::SHIFT_MASK);
+            if key == Key::F1
+                || (ctrl && key == Key::question)
+                || (ctrl && shift && key == Key::slash)
+            {
+                help.toggle();
+                return glib::Propagation::Stop;
+            }
+            if key == Key::Escape && help.is_visible() {
+                help.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(win_keys);
+    }
 
     // Clear error as soon as the user types.
     {
@@ -218,17 +388,28 @@ fn build_ui(app: &Application) {
         });
     }
 
-    // Evaluate line on Enter (bare Enter duplicates top-of-stack).
+    // Evaluate line on Enter (bare Enter duplicates top-of-stack; `help [query]` opens overlay).
     {
         let state = Rc::clone(&state);
         let ui = ui.clone();
+        let help = help_overlay.clone();
+        let win = window.clone();
         entry.connect_activate(move |entry| {
             let text = entry.text().to_string();
+
+            if let Some(query) = parse_help_command(&text) {
+                entry.set_text("");
+                ui.clear_error();
+                help.open(Some(query));
+                return;
+            }
+
             let result = {
                 let mut st = state.borrow_mut();
                 let res = st.calc.eval_line(&text);
                 if res.is_ok() {
                     st.record_history(&text);
+                    st.save_if_enabled(Some(win.width()), Some(win.height()));
                 }
                 res
             };
@@ -254,6 +435,7 @@ fn build_ui(app: &Application) {
         let state = Rc::clone(&state);
         let ui = ui.clone();
         let entry_ref = entry.clone();
+        let win = window.clone();
 
         key_controller.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(ModifierType::CONTROL_MASK);
@@ -275,6 +457,7 @@ fn build_ui(app: &Application) {
                             let res = st.calc.eval_line(&line);
                             if res.is_ok() {
                                 st.record_history(&line);
+                                st.save_if_enabled(Some(win.width()), Some(win.height()));
                             }
                             res
                         };
@@ -318,36 +501,40 @@ fn build_ui(app: &Application) {
                 }
                 Key::Delete if !ctrl && !alt && entry_ref.text().is_empty() => {
                     let res = state.borrow_mut().calc.eval_line("drop");
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::BackSpace if ctrl && entry_ref.text().is_empty() => {
                     let res = state.borrow_mut().calc.eval_line("drop");
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::Tab if !ctrl && !alt && entry_ref.text().is_empty() => {
                     let res = state.borrow_mut().calc.eval_line("swap");
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::z | Key::Z if ctrl && shift => {
                     let res = state.borrow_mut().calc.redo();
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::z if ctrl => {
                     let res = state.borrow_mut().calc.undo();
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::y if ctrl => {
                     let res = state.borrow_mut().calc.redo();
-                    handle_stack_action(res, &state.borrow().calc, &ui);
+                    handle_stack_action(res, &state.borrow(), &win, &ui);
                     glib::Propagation::Stop
                 }
                 Key::l | Key::L if ctrl => {
-                    state.borrow_mut().calc.clear();
+                    {
+                        let mut st = state.borrow_mut();
+                        st.calc.clear();
+                        st.save_if_enabled(Some(win.width()), Some(win.height()));
+                    }
                     ui.clear_error();
                     ui.refresh(&state.borrow().calc);
                     glib::Propagation::Stop
@@ -368,24 +555,46 @@ fn build_ui(app: &Application) {
         entry.add_controller(key_controller);
     }
 
+    // Render any restored session state and configured mode pills.
+    ui.refresh(&state.borrow().calc);
+    if let Some(warn) = startup_warning {
+        ui.show_error(warn);
+    }
+
     window.present();
     entry.grab_focus();
 }
 
 fn handle_stack_action(
     res: Result<(), fullstack_core::CalcError>,
-    calc: &Calculator,
+    st: &AppState,
+    win: &ApplicationWindow,
     ui: &UiHandles,
 ) {
     match res {
         Ok(()) => {
+            st.save_if_enabled(Some(win.width()), Some(win.height()));
             ui.clear_error();
-            ui.refresh(calc);
+            ui.refresh(&st.calc);
         }
         Err(err) => {
             ui.show_error(&err.to_string());
         }
     }
+}
+
+fn parse_help_command(input: &str) -> Option<&str> {
+    let trimmed = input.trim();
+    if trimmed.eq_ignore_ascii_case("help") {
+        return Some("");
+    }
+    if trimmed.len() > 4 && trimmed[..4].eq_ignore_ascii_case("help") {
+        let rest = &trimmed[4..];
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim());
+        }
+    }
+    None
 }
 
 fn refresh_stack(calc: &Calculator, stack_box: &GtkBox, scrolled: &ScrolledWindow) {
@@ -552,5 +761,18 @@ mod tests {
         assert_eq!(instant_op_for_key("1E", Key::plus), None);
         assert_eq!(instant_op_for_key("5 3", Key::plus), None);
         assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
+    }
+
+    #[test]
+    fn parses_help_commands() {
+        assert_eq!(parse_help_command("help"), Some(""));
+        assert_eq!(parse_help_command("  HELP  "), Some(""));
+        assert_eq!(parse_help_command("help sin"), Some("sin"));
+        assert_eq!(
+            parse_help_command("help   temperature celsius"),
+            Some("temperature celsius")
+        );
+        assert_eq!(parse_help_command("helper"), None);
+        assert_eq!(parse_help_command("5 3 +"), None);
     }
 }

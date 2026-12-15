@@ -1,4 +1,6 @@
-use fullstack_core::{CalcError, Calculator, Value};
+use fullstack_core::{
+    AngleMode, CalcError, Calculator, FormatOptions, NumberBase, NumberFormat, Value,
+};
 use proptest::prelude::*;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
@@ -386,6 +388,56 @@ fn additional_math_functions() {
     assert_approx(hcalc.top().unwrap(), 1.0f64.sinh(), None, 1e-12);
     hcalc.eval_line("clear 1 tanh").unwrap();
     assert_approx(hcalc.top().unwrap(), 1.0f64.tanh(), None, 1e-12);
+}
+
+#[test]
+fn calculator_state_export_and_restore() {
+    let mut calc = Calculator::with_defaults(
+        FormatOptions {
+            number_format: NumberFormat::Fixed(2),
+            number_base: NumberBase::Dec,
+            thousands_sep: true,
+        },
+        AngleMode::Degrees,
+    );
+    calc.eval_line("5ft 6in +").unwrap();
+    calc.eval_line("42 'answer sto").unwrap();
+    calc.eval_line("hex").unwrap();
+
+    let exported = calc.export_state();
+    let restored = Calculator::from_state(exported.clone());
+
+    assert_eq!(restored.export_state(), exported);
+    assert_eq!(restored.angle_mode(), AngleMode::Degrees);
+    assert_eq!(restored.format_options().number_base, NumberBase::Hex);
+    assert_eq!(
+        restored.format_options().number_format,
+        NumberFormat::Fixed(2)
+    );
+    assert!(restored.format_options().thousands_sep);
+    assert_eq!(restored.stack().len(), 1);
+    assert_eq!(
+        restored.vars().get("answer"),
+        Some(&Value::Scalar(Decimal::from(42)))
+    );
+}
+
+#[test]
+fn quick_reference_catalog_search() {
+    let all = fullstack_core::all_entries();
+    assert!(!all.is_empty());
+    assert_eq!(fullstack_core::search_entries("").len(), all.len());
+
+    let sin_hits = fullstack_core::search_entries("sin");
+    assert_eq!(sin_hits.first().map(|e| e.name), Some("sin"));
+
+    let alias_hits = fullstack_core::search_entries("sto");
+    assert_eq!(alias_hits.first().map(|e| e.name), Some("store"));
+
+    let multi_hits = fullstack_core::search_entries("temperature celsius");
+    assert!(multi_hits.iter().any(|e| e.name == "degC"));
+
+    assert!(fullstack_core::search_entries("nonexistent_xyzzy_token").is_empty());
 }
 
 proptest! {

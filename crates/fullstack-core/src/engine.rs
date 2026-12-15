@@ -3,6 +3,7 @@ use std::fmt;
 
 use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::error::CalcError;
 use crate::format::{FormatOptions, NumberBase, NumberFormat, format_decimal, format_decimal_with};
@@ -12,7 +13,7 @@ use crate::units::{Dimension, TempScale, UnitExpr, decimal_powi, registry};
 const MAX_UNDO_HISTORY: usize = 500;
 
 /// Angle interpretation mode for bare scalars in trigonometric operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AngleMode {
     #[default]
     Radians,
@@ -20,7 +21,7 @@ pub enum AngleMode {
 }
 
 /// One of the four stack value types in `fullstack`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Scalar(Decimal),
     Quantity(Decimal, UnitExpr),
@@ -66,6 +67,15 @@ struct Snapshot {
     vars: BTreeMap<String, Value>,
 }
 
+/// Serializable snapshot of a `Calculator`'s persistent state.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CalculatorState {
+    pub stack: Vec<Value>,
+    pub vars: BTreeMap<String, Value>,
+    pub format_options: FormatOptions,
+    pub angle_mode: AngleMode,
+}
+
 /// Deterministic RPN calculator state machine with atomic line evaluation and undo/redo history.
 #[derive(Debug, Clone, Default)]
 pub struct Calculator {
@@ -80,6 +90,34 @@ pub struct Calculator {
 impl Calculator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_defaults(format_options: FormatOptions, angle_mode: AngleMode) -> Self {
+        Self {
+            format_options,
+            angle_mode,
+            ..Self::default()
+        }
+    }
+
+    pub fn from_state(state: CalculatorState) -> Self {
+        Self {
+            stack: state.stack,
+            vars: state.vars,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            format_options: state.format_options,
+            angle_mode: state.angle_mode,
+        }
+    }
+
+    pub fn export_state(&self) -> CalculatorState {
+        CalculatorState {
+            stack: self.stack.clone(),
+            vars: self.vars.clone(),
+            format_options: self.format_options,
+            angle_mode: self.angle_mode,
+        }
     }
 
     pub fn stack(&self) -> &[Value] {

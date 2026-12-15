@@ -10,11 +10,15 @@
    - `units`: dimensional analysis engine with a fixed 9-element dimension vector, programmatic SI
      and IEC binary prefixes, compound unit arithmetic, affine temperature conversions, and
      canonicalization (`simplify`, `si`).
-   - `engine`: `Calculator` state machine owning the `Vec<Value>` stack, undo/redo stacks, and
-     atomic multi-token line evaluation.
+   - `engine`: `Calculator` state machine owning the `Vec<Value>` stack, variable bindings,
+     undo/redo stacks, serializable `CalculatorState`, and atomic multi-token line evaluation.
+   - `reference`: static searchable quick-reference catalog of commands, constants, units, and
+     shortcuts.
 2. **`fullstack-gtk`** — Thin GTK4 native Wayland application.
    - Owns the window, bottom-aligned scrollable stack view, always-focused single-line `Entry`,
-     inline error banner, command history navigation, and clipboard integration.
+     inline error banner, searchable quick-reference overlay (`help_overlay`), KDL configuration and
+     theming (`config`), XDG session state persistence (`session`), command history navigation, and
+     clipboard integration.
    - Never implements math or unit logic directly.
 
 ## Atomic Line Evaluation & Undo

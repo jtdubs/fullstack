@@ -1,8 +1,9 @@
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
+use serde::{Deserialize, Serialize};
 
 /// Display notation mode for numeric values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum NumberFormat {
     /// Clean decimal for everyday magnitudes (`1e-6 <= |x| < 1e12`),
     /// automatic scientific notation outside that range.
@@ -17,7 +18,7 @@ pub enum NumberFormat {
 }
 
 /// Display radix for integer scalar values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum NumberBase {
     #[default]
     Dec,
@@ -27,7 +28,7 @@ pub enum NumberBase {
 }
 
 /// Formatting preferences owned by `Calculator`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct FormatOptions {
     pub number_format: NumberFormat,
     pub number_base: NumberBase,

@@ -22,6 +22,7 @@ first-class units.
 - **Space-gated instant operators**: Before typing a space, `+`, `*`, `/`, `^`, `%` (and `-` after
   a token, or Numpad `-` anytime) execute immediately without pressing Enter (`1 ↵ 1 +` → `2`).
   Once you press Space, operators type normally as part of a multi-word line until `Enter`.
+- `F1` / `Ctrl+?` / `help [query]`: Toggle searchable quick-reference overlay (`Esc` to close)
 - `Enter`: Evaluate command line (or duplicate top-of-stack if empty)
 - `Delete` / `Ctrl+BackSpace` (on empty input): Drop top-of-stack
 - `Tab` (on empty input): Swap top two stack items
@@ -29,6 +30,41 @@ first-class units.
 - `Ctrl+Z` / `Ctrl+Shift+Z`: Undo / redo stack state
 - `Ctrl+C`: Copy top-of-stack (when no text is selected in the input box)
 - `Ctrl+L`: Clear stack
+
+## Configuration & Session State
+
+- **KDL config**: `$XDG_CONFIG_HOME/fullstack/config.kdl` (or `~/.config/fullstack/config.kdl`)
+  ```kdl
+  theme "system" // system, dark, light, catppuccin-mocha, gruvbox-dark, nord, solarized-dark, solarized-light
+
+  font {
+      family "monospace"
+      size 13
+  }
+
+  window {
+      decorations true
+      width 420
+      height 380
+      min-width 280
+      min-height 200
+  }
+
+  defaults {
+      angle "rad"          // rad, deg
+      format "norm"        // norm, fix, sci, eng (use `format "fix" precision=2`)
+      base "dec"           // dec, hex, bin, oct
+      thousands-sep false
+  }
+
+  session {
+      persist true
+      max-history 500
+  }
+  ```
+- **Custom CSS**: Optional `$XDG_CONFIG_HOME/fullstack/style.css` layered on top of built-in styles.
+- **Persistent state**: Stack, variables, command history, active modes, and window geometry are
+  automatically saved to `$XDG_STATE_HOME/fullstack/state.json` (disable via `session { persist false }`).
 
 ## Building & Running
 

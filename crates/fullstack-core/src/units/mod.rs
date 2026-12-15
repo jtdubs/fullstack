@@ -4,12 +4,13 @@ use std::fmt;
 
 use rust_decimal::Decimal;
 use rust_decimal::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::error::CalcError;
 
 /// Fixed 9-element vector of physical dimension exponents:
 /// `[Length, Mass, Time, Current, Temperature, Amount, Luminosity, Data, Angle]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Dimension(pub [i8; 9]);
 
 impl Dimension {
@@ -138,7 +139,7 @@ impl fmt::Display for Dimension {
 }
 
 /// Affine temperature scale for pure temperature quantities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TempScale {
     Kelvin,
     Celsius,
@@ -190,7 +191,7 @@ impl TempScale {
 }
 
 /// A single symbolic unit factor in a compound unit expression (e.g., `km^1` or `hr^-1`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitTerm {
     pub symbol: String,
     pub exp: i8,
@@ -200,7 +201,7 @@ pub struct UnitTerm {
 
 /// A runtime unit expression combining dimensional exponents, SI scale factor,
 /// optional affine temperature scale, and display terms.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitExpr {
     pub dim: Dimension,
     /// Linear scale factor to canonical SI base units.
