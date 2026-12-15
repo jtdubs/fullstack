@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
 ### Added
 
 - **Interactive UX & gradians mode**:
   - Top mode bar with clickable controls for angle mode (`RAD`/`DEG`/`GRAD`), number base
     (`DEC`/`HEX`/`BIN`/`OCT`), number format (`NORM`/`FIX`/`SCI`/`ENG`), and thousands separators.
-  - Interactive command palette in the `F1` / `Ctrl+?` quick-reference overlay.
+  - Interactive command palette in the `F1` / `Ctrl+?` quick-reference overlay (responsive down to
+    the app's `280px` minimum width).
   - `Tab` / `Shift+Tab` completion for commands, constants, and units in the entry bar (while
     preserving `Tab` on empty input to swap top two stack items).
   - Click-to-copy stack rows and right-click context menu (copy value, copy formatted, pick, drop).
@@ -21,11 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expression evaluation (`fscalc "3 mi hr / * km hr / to"`), piped stdin, and a line-oriented
   interactive REPL with `help`, `stack`, and active mode prompts.
 - **Desktop integration & packaging**: Freedesktop `.desktop` entry (`contrib/fullstack.desktop`),
-  scalable SVG application icon (`assets/fullstack.svg`), man pages (`fullstack(1)` and
-  `fscalc(1)`), `just install` / `just uninstall` with `PREFIX` and `DESTDIR`, and `cargo-deb`
-  metadata for `.deb` packaging.
-- **Repository hygiene & CI**: `LICENSE` (MIT-0), `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub
-  Actions CI running `just presubmit`.
+  starter config (`contrib/config.kdl`), scalable SVG application icon (`assets/fullstack.svg`),
+  man pages (`fullstack(1)` and `fscalc(1)`), `just install` / `just uninstall` with `PREFIX` and
+  `DESTDIR`, `.deb` packaging via `cargo-deb`, AUR `PKGBUILD`, Fedora RPM spec, Nix flake, and
+  automated tag-driven GitHub Releases.
+- **Repository hygiene & CI**: `LICENSE` (MIT-0), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, GitHub issue/PR templates, Dependabot, and GitHub Actions CI running
+  `just presubmit`, headless CLI verification, and `.deb` packaging checks.
 - **Discoverability, config & persistence**:
   - Searchable quick-reference overlay (`F1`, `Ctrl+?`, `help [query]`).
   - Declarative KDL configuration (`$XDG_CONFIG_HOME/fullstack/config.kdl`), built-in theme presets,
