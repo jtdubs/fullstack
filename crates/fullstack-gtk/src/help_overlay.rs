@@ -4,7 +4,7 @@ use std::rc::Rc;
 use fullstack_core::{ReferenceEntry, ReferenceKind, search_entries};
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib;
-use gtk4::pango::EllipsizeMode;
+use gtk4::pango::{EllipsizeMode, WrapMode};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Entry, EventControllerKey, GestureClick, Label, Orientation, PolicyType,
@@ -44,7 +44,7 @@ impl HelpOverlay {
         card.set_hexpand(true);
         card.set_vexpand(true);
 
-        // Header row: title + match count + keyboard hint.
+        // Header row: title + match count (kept compact so the card fits down to min-width).
         let header = GtkBox::new(Orientation::Horizontal, 8);
         header.add_css_class("help-header");
 
@@ -52,20 +52,18 @@ impl HelpOverlay {
         title.add_css_class("help-title");
         title.set_halign(Align::Start);
         title.set_hexpand(true);
+        title.set_ellipsize(EllipsizeMode::End);
 
         let count_label = Label::new(None);
         count_label.add_css_class("help-hint");
 
-        let hint = Label::new(Some("↑↓ select · Enter insert · Esc close"));
-        hint.add_css_class("help-hint");
-
         header.append(&title);
         header.append(&count_label);
-        header.append(&hint);
 
         let search_entry = Entry::builder()
             .hexpand(true)
-            .placeholder_text("Filter commands, constants, units, variables...")
+            .width_chars(1)
+            .placeholder_text("Filter commands, units, vars...")
             .build();
         search_entry.add_css_class("help-search");
 
@@ -80,9 +78,16 @@ impl HelpOverlay {
             .child(&results_box)
             .build();
 
+        let hint = Label::new(Some("↑↓ select · Enter insert · Esc close"));
+        hint.add_css_class("help-hint");
+        hint.set_halign(Align::Start);
+        hint.set_hexpand(true);
+        hint.set_ellipsize(EllipsizeMode::End);
+
         card.append(&header);
         card.append(&search_entry);
         card.append(&scrolled);
+        card.append(&hint);
         backdrop.append(&card);
 
         let overlay = Self {
@@ -283,7 +288,10 @@ impl HelpOverlay {
                 "No matching commands, constants, units, or variables.",
             ));
             empty.add_css_class("help-empty");
-            empty.set_halign(Align::Center);
+            empty.set_halign(Align::Fill);
+            empty.set_xalign(0.5);
+            empty.set_wrap(true);
+            empty.set_wrap_mode(WrapMode::WordChar);
             empty.set_margin_top(24);
             self.results_box.append(&empty);
             return;
@@ -329,6 +337,7 @@ impl HelpOverlay {
         let name = Label::new(Some(&format!("'{var_name}")));
         name.add_css_class("help-item-name");
         name.set_halign(Align::Start);
+        name.set_ellipsize(EllipsizeMode::End);
         top.append(&name);
 
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
@@ -347,6 +356,7 @@ impl HelpOverlay {
         desc.set_halign(Align::Start);
         desc.set_xalign(0.0);
         desc.set_wrap(true);
+        desc.set_wrap_mode(WrapMode::WordChar);
 
         row.append(&top);
         row.append(&desc);
@@ -371,6 +381,7 @@ impl HelpOverlay {
         let name = Label::new(Some(item.name));
         name.add_css_class("help-item-name");
         name.set_halign(Align::Start);
+        name.set_ellipsize(EllipsizeMode::End);
         top.append(&name);
 
         if !item.aliases.is_empty() {
@@ -389,6 +400,7 @@ impl HelpOverlay {
             let sig = Label::new(Some(item.signature));
             sig.add_css_class("help-item-sig");
             sig.set_halign(Align::End);
+            sig.set_ellipsize(EllipsizeMode::End);
             top.append(&sig);
         }
 
@@ -402,6 +414,7 @@ impl HelpOverlay {
         desc.set_halign(Align::Start);
         desc.set_xalign(0.0);
         desc.set_wrap(true);
+        desc.set_wrap_mode(WrapMode::WordChar);
 
         row.append(&top);
         row.append(&desc);

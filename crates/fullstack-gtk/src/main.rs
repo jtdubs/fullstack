@@ -370,6 +370,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     let overlay = Overlay::new();
     overlay.set_child(Some(&root));
     overlay.add_overlay(help_overlay.widget());
+    overlay.set_clip_overlay(help_overlay.widget(), true);
 
     let ui = UiHandles {
         stack_box,
