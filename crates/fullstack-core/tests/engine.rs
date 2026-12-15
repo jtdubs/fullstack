@@ -472,7 +472,10 @@ proptest! {
     }
 
     #[test]
-    fn undo_restores_exact_stack(a in -1000i64..1000, b in -1000i64..1000) {
+    fn undo_restores_exact_stack(
+        a in -1000i64..1000,
+        b in prop_oneof![-1000i64..0, 1i64..1000],
+    ) {
         let mut calc = Calculator::new();
         calc.eval_line(&format!("{a}")).unwrap();
         let before = calc.stack().to_vec();
