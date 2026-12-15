@@ -28,7 +28,7 @@ depends = "$auto"
 section = "math"
 priority = "optional"
 assets = [
-    ["target/release/fscalc", "usr/bin/", "755"],
-    ["docs/man/fscalc.1", "usr/share/man/man1/", "644"],
-    ["README.md", "usr/share/doc/fscalc/", "644"],
+    ["target/release/fscalc", "usr/bin/fscalc", "755"],
+    ["../../docs/man/fscalc.1", "usr/share/man/man1/fscalc.1", "644"],
+    ["../../README.md", "usr/share/doc/fscalc/README.md", "644"],
 ]

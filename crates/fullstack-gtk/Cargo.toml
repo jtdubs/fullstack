@@ -31,9 +31,9 @@ depends = "$auto"
 section = "math"
 priority = "optional"
 assets = [
-    ["target/release/fullstack", "usr/bin/", "755"],
-    ["contrib/fullstack.desktop", "usr/share/applications/io.github.jtdubs.fullstack.desktop", "644"],
-    ["assets/fullstack.svg", "usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg", "644"],
-    ["docs/man/fullstack.1", "usr/share/man/man1/", "644"],
-    ["README.md", "usr/share/doc/fullstack/", "644"],
+    ["target/release/fullstack", "usr/bin/fullstack", "755"],
+    ["../../contrib/fullstack.desktop", "usr/share/applications/io.github.jtdubs.fullstack.desktop", "644"],
+    ["../../assets/fullstack.svg", "usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg", "644"],
+    ["../../docs/man/fullstack.1", "usr/share/man/man1/fullstack.1", "644"],
+    ["../../README.md", "usr/share/doc/fullstack/README.md", "644"],
 ]
