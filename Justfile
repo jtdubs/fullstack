@@ -29,21 +29,37 @@ build-release:
     cargo build --release --workspace
 
 install: build-release
-    install -Dm755 target/release/fullstack "{{DESTDIR}}{{PREFIX}}/bin/fullstack"
-    install -Dm755 target/release/fscalc "{{DESTDIR}}{{PREFIX}}/bin/fscalc"
-    install -Dm644 contrib/fullstack.desktop "{{DESTDIR}}{{PREFIX}}/share/applications/io.github.jtdubs.fullstack.desktop"
-    install -Dm644 assets/fullstack.svg "{{DESTDIR}}{{PREFIX}}/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg"
-    install -Dm644 docs/man/fullstack.1 "{{DESTDIR}}{{PREFIX}}/share/man/man1/fullstack.1"
-    install -Dm644 docs/man/fscalc.1 "{{DESTDIR}}{{PREFIX}}/share/man/man1/fscalc.1"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PREFIX="{{PREFIX}}"
+    DESTDIR="{{DESTDIR}}"
+    SUDO=""
+    if [[ -z "$DESTDIR" && "$(id -u)" -ne 0 ]]; then
+        SUDO="sudo"
+    fi
+    $SUDO install -Dm755 target/release/fullstack "${DESTDIR}${PREFIX}/bin/fullstack"
+    $SUDO install -Dm755 target/release/fscalc "${DESTDIR}${PREFIX}/bin/fscalc"
+    $SUDO install -Dm644 contrib/fullstack.desktop "${DESTDIR}${PREFIX}/share/applications/io.github.jtdubs.fullstack.desktop"
+    $SUDO install -Dm644 assets/fullstack.svg "${DESTDIR}${PREFIX}/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg"
+    $SUDO install -Dm644 docs/man/fullstack.1 "${DESTDIR}${PREFIX}/share/man/man1/fullstack.1"
+    $SUDO install -Dm644 docs/man/fscalc.1 "${DESTDIR}${PREFIX}/share/man/man1/fscalc.1"
 
 uninstall:
-    rm -f "{{DESTDIR}}{{PREFIX}}/bin/fullstack"
-    rm -f "{{DESTDIR}}{{PREFIX}}/bin/fscalc"
-    rm -f "{{DESTDIR}}{{PREFIX}}/share/applications/io.github.jtdubs.fullstack.desktop"
-    rm -f "{{DESTDIR}}{{PREFIX}}/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg"
-    rm -f "{{DESTDIR}}{{PREFIX}}/share/man/man1/fullstack.1"
-    rm -f "{{DESTDIR}}{{PREFIX}}/share/man/man1/fscalc.1"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PREFIX="{{PREFIX}}"
+    DESTDIR="{{DESTDIR}}"
+    SUDO=""
+    if [[ -z "$DESTDIR" && "$(id -u)" -ne 0 ]]; then
+        SUDO="sudo"
+    fi
+    $SUDO rm -f "${DESTDIR}${PREFIX}/bin/fullstack"
+    $SUDO rm -f "${DESTDIR}${PREFIX}/bin/fscalc"
+    $SUDO rm -f "${DESTDIR}${PREFIX}/share/applications/io.github.jtdubs.fullstack.desktop"
+    $SUDO rm -f "${DESTDIR}${PREFIX}/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg"
+    $SUDO rm -f "${DESTDIR}${PREFIX}/share/man/man1/fullstack.1"
+    $SUDO rm -f "${DESTDIR}${PREFIX}/share/man/man1/fscalc.1"
 
-deb:
-    cargo deb -p fullstack-gtk
-    cargo deb -p fullstack-cli
+deb: build-release
+    cargo deb -p fullstack-gtk --no-build
+    cargo deb -p fullstack-cli --no-build

@@ -1,11 +1,13 @@
 # Roadmap
 
-Phased plan to evolve `fullstack` from a working PoC into a production-ready Wayland RPN
-calculator while preserving its lightweight, offline, keyboard-first design.
+Phased plan tracking `fullstack` from initial proof of concept to a polished, daily-driver Wayland
+RPN calculator while preserving its lightweight, offline, keyboard-first design.
 
 ---
 
-## Phase 1: Everyday Ergonomics & Visual Polish
+## Completed Phases
+
+### Phase 1: Everyday Ergonomics & Visual Polish (Done)
 
 - **Pinned-to-bottom vertical resize:** Re-pin the scroll adjustment to the bottom when resizing
   the window (while already scrolled to bottom) so vertical resize cleanly reveals or hides older
@@ -15,50 +17,63 @@ calculator while preserving its lightweight, offline, keyboard-first design.
 - **Smart number formatting:** Auto-scientific notation for very large/small values (e.g.
   `6.02214076e23`), optional thousands separators, and display precision modes (`norm`, `fix N`,
   `sci`, `eng`).
-- **Compact status pills:** Inline mode badges (`DEG`/`RAD`, `HEX`/`BIN`/`OCT`, `FIX 2`) inside
-  the right edge of the input bar, shown only when non-default.
+- **Top mode bar:** Compact interactive controls for angle (`RAD`/`DEG`/`GRAD`), base
+  (`DEC`/`HEX`/`BIN`/`OCT`), format (`NORM`/`FIX`/`SCI`/`ENG`), and separators.
 - **Extra stack operations & shortcuts:** `Delete`/`Ctrl+BackSpace` (on empty input) to `drop`,
-  `Tab` (on empty input) to `swap`, plus `depth`, `pick`, `sum`, `mean`.
+  `Tab` (on empty input) to `swap`, `Tab`/`Shift+Tab` completion while typing, click-to-copy and
+  right-click row context menu, plus `depth`, `pick`, `sum`, `mean`.
 
-## Phase 2: Modes, Bases & Variables
+### Phase 2: Modes, Bases & Variables (Done)
 
 - **Number bases (`hex`, `bin`, `oct`, `dec`) & bitwise ops:**
   - Accept `0xff`, `0b1010_0101`, `0o755` literals in any display mode.
   - Display mode toggles (`hex`, `bin`, `oct`, `dec`) with readable grouping for integer scalars.
   - Bitwise ops: `&`/`and`, `|`/`or`, `xor`, `~`/`not`, `<<`/`shl`, `>>`/`shr`.
-- **Angle mode (`deg` / `rad`):**
-  - Default angle mode for bare scalars in trig (`90 sin` → `1` in `DEG` mode, `1 asin` → `90`).
+- **Angle modes (`rad` / `deg` / `grad`):**
+  - Default angle mode for bare scalars in trig (`90 sin` → `1` in `DEG` mode, `100 sin` → `1` in
+    `GRAD` mode).
   - Explicit angle units (`90deg`, `1rad`) always override the active angle mode.
 - **First-class variables (`Ident` stack type + `store`/`load`):**
   - Quoted identifier literals (`'x`) push `Value::Ident(String)` onto the stack,
     keeping variable operations 100% pure postfix RPN.
   - `store` / `sto`: `(value, ident) -> ()` binds `value` to `ident`.
-  - `load` / `ld`: `(ident) -> value` pushes the bound value (and bare `x` can optionally recall
-    when not shadowed by a unit/command).
+  - `load` / `ld`: `(ident) -> value` pushes the bound value (and bare `x` recalls when not
+    shadowed by a unit/command).
   - `vars` / `del` for inspecting or removing bindings.
 - **Additional math functions:** `atan2`, `hypot`, `!`/`fact`, `gcd`, `lcm`, `sinh`/`cosh`/`tanh`.
 
-## Phase 3: Discoverability, Config & Persistence
+### Phase 3: Discoverability, Config & Persistence (Done)
 
-- **Searchable quick-reference overlay (`F1`, `Ctrl+?`, or `help [query]`):**
-  - Lightweight in-window overlay listing commands, constants, and units with live filtering;
-    `Esc` returns focus straight to the entry bar.
+- **Searchable quick-reference & command palette (`F1`, `Ctrl+?`, or `help [query]`):**
+  - Lightweight in-window overlay listing commands, constants, and units with live filtering and
+    direct insertion/execution; `Esc` returns focus straight to the entry bar.
 - **KDL configuration & theming (`$XDG_CONFIG_HOME/fullstack/config.kdl`):**
-  - Declarative KDL config (matching `leaf` conventions) for font family/size, default modes
-    (`deg`/`rad`, number format, thousands separators), window decorations, and theme presets
-    (`system`, `dark`, `light`, etc.).
+  - Declarative KDL config for font family/size, default modes (`rad`/`deg`/`grad`, number format,
+    thousands separators), window geometry/decorations, and theme presets (`system`, `dark`,
+    `light`, `catppuccin-mocha`, `gruvbox-dark`, `nord`, `solarized-dark`, `solarized-light`).
   - Optional user `$XDG_CONFIG_HOME/fullstack/style.css` override layered on top of built-in CSS.
 - **Persistent session state (`$XDG_STATE_HOME/fullstack/`):**
   - Save and restore stack, variables, command history, active modes, and window geometry across
     restarts by default.
 
-## Phase 4: CLI, Packaging & Distribution
+### Phase 4: CLI, Packaging & Distribution (Done)
 
 - **Lightweight headless CLI (`fullstack-cli` / `fscalc`):**
   - Zero-GTK binary depending only on `fullstack-core` supporting one-shot expression evaluation
-    (`fscalc "3 mi hr / * km hr / to"`) and a simple line-oriented REPL (no heavy TUI).
-- **Repo & legal hygiene:** `LICENSE` (MIT-0), `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub
-  Actions CI running `just presubmit`.
-- **Desktop integration & packaging:** `contrib/fullstack.desktop`, scalable SVG icon
-  (`assets/fullstack.svg`), man page, `just install` (`PREFIX`/`DESTDIR`), and `cargo-deb` `.deb`
-  packaging.
+    (`fscalc "3 mi hr / * km hr / to"`), piped stdin scripts, and a line-oriented REPL.
+- **Repo & legal hygiene:** `LICENSE` (MIT-0), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, GitHub issue/PR templates, Dependabot, and hardened CI.
+- **Desktop integration & packaging:** `contrib/fullstack.desktop`, `contrib/config.kdl`, scalable
+  SVG icon (`assets/fullstack.svg`), man pages (`fullstack(1)` and `fscalc(1)`), `just install`
+  (`PREFIX`/`DESTDIR`), `.deb` packaging via `cargo-deb`, AUR `PKGBUILD`, Fedora RPM spec, Nix
+  flake, and tag-driven GitHub Releases.
+
+---
+
+## Explicit Non-Goals
+
+- **No touchscreen button pad**: `fullstack` is strictly keyboard-first with a minimal stack +
+  command entry layout.
+- **No currency conversion or network access**: Strictly offline and instant-start.
+- **No GUI dependencies in `fullstack-core` or `fscalc`**: Core domain logic and the CLI stay
+  100% pure Rust.

@@ -1,0 +1,56 @@
+name: Bug Report
+description: Report a calculation bug, unit conversion error, UI issue, or crash in fullstack or fscalc
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce / Expression
+      description: Exact RPN input(s), keystrokes, or `fscalc` invocation that triggers the issue.
+      placeholder: |
+        1. Run `fscalc "3 km hr / * mi hr / to"` (or enter in fullstack GUI)
+        2. Expected: ...
+        3. Actual: ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - "GUI (`fullstack` / GTK4)"
+        - "Headless CLI / REPL (`fscalc`)"
+        - "Core engine / units (`fullstack-core`)"
+        - "Packaging / installation"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include `fscalc --version` (or commit hash), Linux distro, Wayland compositor, and GTK4 version (for GUI issues).
+      placeholder: |
+        - fullstack version / commit:
+        - Distro:
+        - Wayland compositor / desktop:
+        - GTK4 version (if GUI):
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant Config (`config.kdl` / `style.css`)
+      description: Optional minimal snippet if the issue involves custom configuration or theming.
+      render: kdl

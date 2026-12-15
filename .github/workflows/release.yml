@@ -1,0 +1,201 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches workspace Cargo.toml and packaging versions
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CARGO_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          PKGBUILD_VERSION="$(sed -n 's/^pkgver=//p' packaging/aur/PKGBUILD)"
+          SPEC_VERSION="$(awk '/^Version:/ { print $2 }' packaging/fedora/fullstack.spec)"
+          FLAKE_VERSIONS="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)";/\1/p' flake.nix)"
+          echo "Tag version:      $TAG_VERSION"
+          echo "Cargo version:    $CARGO_VERSION"
+          echo "PKGBUILD version: $PKGBUILD_VERSION"
+          echo "Spec version:     $SPEC_VERSION"
+          for pair in \
+            "Cargo.toml:$CARGO_VERSION" \
+            "packaging/aur/PKGBUILD:$PKGBUILD_VERSION" \
+            "packaging/fedora/fullstack.spec:$SPEC_VERSION"
+          do
+            file="${pair%%:*}"
+            ver="${pair#*:}"
+            if [[ "$TAG_VERSION" != "$ver" ]]; then
+              echo "error: git tag $GITHUB_REF_NAME does not match $file version '$ver'" >&2
+              exit 1
+            fi
+          done
+          while IFS= read -r ver; do
+            if [[ "$TAG_VERSION" != "$ver" ]]; then
+              echo "error: git tag $GITHUB_REF_NAME does not match flake.nix version '$ver'" >&2
+              exit 1
+            fi
+          done <<< "$FLAKE_VERSIONS"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: release-${{ matrix.target }}
+
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@cargo-deb
+
+      - name: Run pre-release verification suite
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build release binaries and .deb packages
+        run: |
+          cargo build --release --workspace
+          cargo deb -p fullstack-gtk --no-build
+          cargo deb -p fullstack-cli --no-build
+
+      - name: Verify .deb packages
+        run: |
+          set -euo pipefail
+          GUI_DEB="$(ls target/debian/fullstack_*.deb)"
+          CLI_DEB="$(ls target/debian/fscalc_*.deb)"
+          dpkg-deb --info "$GUI_DEB"
+          dpkg-deb --contents "$GUI_DEB" | grep -Fq "./usr/bin/fullstack"
+          dpkg-deb --info "$CLI_DEB"
+          dpkg-deb --contents "$CLI_DEB" | grep -Fq "./usr/bin/fscalc"
+
+      - name: Assemble architecture release artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/debian/fullstack_*.deb target/debian/fscalc_*.deb dist/
+
+          STAGE_DIR="dist/fullstack-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/man/man1" "$STAGE_DIR/assets"
+          cp target/release/fullstack target/release/fscalc "$STAGE_DIR/bin/"
+          cp LICENSE README.md "$STAGE_DIR/"
+          cp -r contrib "$STAGE_DIR/contrib"
+          cp assets/fullstack.svg "$STAGE_DIR/assets/"
+          cp docs/man/fullstack.1 docs/man/fscalc.1 "$STAGE_DIR/man/man1/"
+          tar -C dist -czf "dist/fullstack-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" \
+            "fullstack-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          rm -rf "$STAGE_DIR"
+
+      - name: Upload architecture release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-artifacts-*
+          path: dist
+          merge-multiple: true
+
+      - name: Populate PKGBUILD sha256sums from GitHub tag archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_URL="https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/refs/tags/${GITHUB_REF_NAME}"
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "$TMP_ARCHIVE"' EXIT
+          curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer ${GH_TOKEN}" "$ARCHIVE_URL" -o "$TMP_ARCHIVE"
+          ARCHIVE_SHA256="$(sha256sum "$TMP_ARCHIVE" | awk '{ print $1 }')"
+          echo "Tag archive (${GITHUB_REF_NAME}.tar.gz) SHA256: ${ARCHIVE_SHA256}"
+          sed "s/^sha256sums=('SKIP')$/sha256sums=('${ARCHIVE_SHA256}')/" \
+            packaging/aur/PKGBUILD > dist/PKGBUILD
+          if grep -q "sha256sums=('SKIP')" dist/PKGBUILD; then
+            echo "error: failed to replace SKIP in dist/PKGBUILD" >&2
+            exit 1
+          fi
+          grep -Fxq "sha256sums=('${ARCHIVE_SHA256}')" dist/PKGBUILD
+
+      - name: Generate aggregated SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum *.deb *.tar.gz PKGBUILD > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 - "${GITHUB_REF_NAME#v}" <<'EOF'
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          if match and match.group(1).strip():
+              notes = match.group(1).strip() + "\n"
+          else:
+              notes = f"Release `fullstack` {version}.\n\nSee [CHANGELOG.md](CHANGELOG.md) for details.\n"
+          Path("RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+          EOF
+          cat RELEASE_NOTES.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            PRERELEASE_FLAG+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            dist/* \
+            --title "fullstack $GITHUB_REF_NAME" \
+            --notes-file RELEASE_NOTES.md \
+            "${PRERELEASE_FLAG[@]}"

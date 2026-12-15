@@ -5,13 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
 
 jobs:
   presubmit:
     name: Presubmit (fmt, clippy, test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -36,7 +44,7 @@ jobs:
 
   headless-cli:
     name: Headless CLI build (no GTK)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -50,3 +58,65 @@ jobs:
         run: |
           cargo build --release -p fullstack-cli
           cargo test -p fullstack-core -p fullstack-cli
+
+  package-deb:
+    name: Debian (.deb) Packaging
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@cargo-deb
+
+      - name: Build release binaries and .deb packages
+        run: |
+          cargo build --release --workspace
+          cargo deb -p fullstack-gtk --no-build
+          cargo deb -p fullstack-cli --no-build
+
+      - name: Verify .deb metadata and contents
+        run: |
+          set -euo pipefail
+          GUI_DEB="$(ls target/debian/fullstack_*.deb)"
+          CLI_DEB="$(ls target/debian/fscalc_*.deb)"
+
+          echo "Inspecting $GUI_DEB"
+          dpkg-deb --info "$GUI_DEB"
+          GUI_CONTENTS="$(dpkg-deb --contents "$GUI_DEB")"
+          echo "$GUI_CONTENTS"
+          for expected in \
+            "./usr/bin/fullstack" \
+            "./usr/share/applications/io.github.jtdubs.fullstack.desktop" \
+            "./usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg" \
+            "./usr/share/man/man1/fullstack.1"
+          do
+            if ! grep -Fq "$expected" <<< "$GUI_CONTENTS"; then
+              echo "error: missing expected file in $GUI_DEB: $expected" >&2
+              exit 1
+            fi
+          done
+
+          echo "Inspecting $CLI_DEB"
+          dpkg-deb --info "$CLI_DEB"
+          CLI_CONTENTS="$(dpkg-deb --contents "$CLI_DEB")"
+          echo "$CLI_CONTENTS"
+          for expected in \
+            "./usr/bin/fscalc" \
+            "./usr/share/man/man1/fscalc.1"
+          do
+            if ! grep -Fq "$expected" <<< "$CLI_CONTENTS"; then
+              echo "error: missing expected file in $CLI_DEB: $expected" >&2
+              exit 1
+            fi
+          done

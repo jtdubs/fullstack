@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Grammar & Units Reference
+    url: https://github.com/jtdubs/fullstack/blob/main/docs/grammar-and-units.md
+    about: Stack types, unit algebra, temperature conversions, and command reference
+  - name: Roadmap & Non-Goals
+    url: https://github.com/jtdubs/fullstack/blob/main/docs/roadmap.md
+    about: Check completed phases and explicit non-goals

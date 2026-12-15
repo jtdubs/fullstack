@@ -1,0 +1,31 @@
+name: Feature Request
+description: Propose a new function, unit, keybinding, config option, or CLI capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [docs/roadmap.md](https://github.com/jtdubs/fullstack/blob/main/docs/roadmap.md) and [docs/grammar-and-units.md](https://github.com/jtdubs/fullstack/blob/main/docs/grammar-and-units.md) first to see if this is already supported or listed under Explicit Non-Goals.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What calculation or workflow are you trying to do, and what is currently missing or awkward?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired RPN command, unit definition, keybinding, KDL config option, or `fscalc` flag.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you considered.

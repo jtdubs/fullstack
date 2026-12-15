@@ -1,0 +1,32 @@
+// Example fullstack configuration.
+// Copy to $XDG_CONFIG_HOME/fullstack/config.kdl (typically ~/.config/fullstack/config.kdl).
+
+// Built-in theme presets:
+//   system, dark, light, catppuccin-mocha, gruvbox-dark, nord,
+//   solarized-dark, solarized-light
+theme "system"
+
+font {
+    family "monospace"
+    size 13
+}
+
+window {
+    decorations true
+    width 420
+    height 380
+    min-width 280
+    min-height 200
+}
+
+defaults {
+    angle "rad"          // rad, deg, grad
+    format "norm"        // norm, fix, sci, eng (use `format "fix" precision=2`)
+    base "dec"           // dec, hex, bin, oct
+    thousands-sep false
+}
+
+session {
+    persist true
+    max-history 500
+}

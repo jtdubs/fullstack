@@ -38,22 +38,22 @@ Before typing a space, \fB+\fR, \fB*\fR, \fB/\fR, \fB^\fR, \fB%\fR (and \fB\-\fR
 or Numpad \fB\-\fR anytime) execute immediately without pressing Enter.
 .TP
 .B F1\fR, \fBCtrl+?\fR, \fBhelp [query]
-Toggle the searchable quick-reference overlay (\fBEsc\fR closes and returns focus to the input).
+Toggle the searchable command palette and quick-reference overlay (\fBEsc\fR closes and returns focus to the input).
 .TP
 .B Delete\fR / \fBCtrl+BackSpace
 Drop top-of-stack when the input box is empty.
 .TP
-.B Tab
-Swap top two stack items when the input box is empty.
+.B Tab\fR / \fBShift+Tab
+Cycle completions for commands, constants, and units while typing; press \fBTab\fR on an empty input to swap the top two stack items.
 .TP
 .B Up\fR / \fBDown
 Navigate command history.
 .TP
-.B Ctrl+Z\fR / \fBCtrl+Shift+Z
+.B Ctrl+Z\fR / \fBCtrl+Shift+Z\fR / \fBCtrl+Y
 Undo / redo stack and variable state.
 .TP
-.B Ctrl+C
-Copy top-of-stack when no text is selected in the input box.
+.B Ctrl+C\fR (or click a stack row)
+Copy top-of-stack when no text is selected in the input box, or click any stack row to copy its value (right-click for copy/pick/drop menu).
 .TP
 .B Ctrl+L
 Clear the stack.

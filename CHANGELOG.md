@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Interactive UX & gradians mode**:
+  - Top mode bar with clickable controls for angle mode (`RAD`/`DEG`/`GRAD`), number base
+    (`DEC`/`HEX`/`BIN`/`OCT`), number format (`NORM`/`FIX`/`SCI`/`ENG`), and thousands separators.
+  - Interactive command palette in the `F1` / `Ctrl+?` quick-reference overlay.
+  - `Tab` / `Shift+Tab` completion for commands, constants, and units in the entry bar (while
+    preserving `Tab` on empty input to swap top two stack items).
+  - Click-to-copy stack rows and right-click context menu (copy value, copy formatted, pick, drop).
+  - Gradians angle mode (`grad` command, `--grad` CLI flag, and `angle "grad"` config option).
 - **Headless CLI (`fscalc`)**: Zero-GTK binary in `crates/fullstack-cli` supporting one-shot
   expression evaluation (`fscalc "3 mi hr / * km hr / to"`), piped stdin, and a line-oriented
   interactive REPL with `help`, `stack`, and active mode prompts.

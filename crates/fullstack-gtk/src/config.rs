@@ -963,4 +963,16 @@ mod tests {
         assert!(css.contains("\"Iosevka\""));
         assert!(css.contains("14pt"));
     }
+
+    #[test]
+    fn parses_example_contrib_config() {
+        let example = include_str!("../../../contrib/config.kdl");
+        let cfg = Config::parse_kdl(example).expect("contrib/config.kdl must remain valid");
+        assert_eq!(cfg.theme, ThemePreset::System);
+        assert_eq!(cfg.defaults.angle, AngleMode::Radians);
+        assert_eq!(cfg.defaults.number_base, NumberBase::Dec);
+        assert_eq!(cfg.defaults.number_format, NumberFormat::Normal);
+        assert!(!cfg.defaults.thousands_sep);
+        assert!(cfg.session.persist);
+    }
 }

@@ -100,6 +100,7 @@ OPTIONS:
     -s, --stack          Print stack with level numbers (N: ... down to 1:)
         --deg            Start in degrees angle mode
         --rad            Start in radians angle mode (default)
+        --grad           Start in gradians angle mode
     -V, --version        Print version and exit
     -h, --help           Print this help message and exit
 

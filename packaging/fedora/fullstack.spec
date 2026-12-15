@@ -1,0 +1,50 @@
+Name:           fullstack
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Lightweight, keyboard-first Wayland RPN calculator with first-class units
+
+License:        MIT-0
+URL:            https://github.com/jtdubs/fullstack
+Source0:        %{url}/archive/refs/tags/v%{version}/%{name}-%{version}.tar.gz
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo >= 1.85
+BuildRequires:  rust >= 1.85
+BuildRequires:  pkgconfig(gtk4)
+
+%description
+fullstack is a lightweight, keyboard-first Wayland Reverse Polish Notation (RPN)
+calculator built with Rust and GTK4. It features a minimal bottom-aligned value
+stack, atomic multi-word line evaluation, first-class dimensional units, KDL
+configuration, theming, session persistence, and the headless fscalc CLI/REPL.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+export CARGO_TARGET_DIR=target
+cargo build --release --locked --workspace
+
+%install
+install -Dm755 target/release/fullstack %{buildroot}%{_bindir}/fullstack
+install -Dm755 target/release/fscalc %{buildroot}%{_bindir}/fscalc
+
+install -Dm644 contrib/fullstack.desktop %{buildroot}%{_datadir}/applications/io.github.jtdubs.fullstack.desktop
+install -Dm644 assets/fullstack.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg
+install -Dm644 docs/man/fullstack.1 %{buildroot}%{_mandir}/man1/fullstack.1
+install -Dm644 docs/man/fscalc.1 %{buildroot}%{_mandir}/man1/fscalc.1
+
+%files
+%license LICENSE
+%doc README.md CHANGELOG.md contrib/config.kdl
+%{_bindir}/fullstack
+%{_bindir}/fscalc
+%{_datadir}/applications/io.github.jtdubs.fullstack.desktop
+%{_datadir}/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg
+%{_mandir}/man1/fullstack.1*
+%{_mandir}/man1/fscalc.1*
+
+%changelog
+* Mon Dec 14 2026 jtdubs <jtdubs@gmail.com> - 0.1.0-1
+- Initial Fedora RPM packaging for fullstack and fscalc with desktop integration and man pages.
