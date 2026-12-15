@@ -219,26 +219,26 @@ impl HelpOverlay {
 
     fn set_selected(&self, next: Option<usize>) {
         let rows = self.rows.borrow();
-        if let Some(prev) = self.selected_idx.get() {
-            if let Some(row) = rows.get(prev) {
-                row.widget.remove_css_class("help-row-selected");
-            }
+        if let Some(prev) = self.selected_idx.get()
+            && let Some(row) = rows.get(prev)
+        {
+            row.widget.remove_css_class("help-row-selected");
         }
         self.selected_idx.set(next);
-        if let Some(idx) = next {
-            if let Some(row) = rows.get(idx) {
-                row.widget.add_css_class("help-row-selected");
-                if let Some(bounds) = row.widget.compute_bounds(&self.results_box) {
-                    let vadj = self.scrolled.vadjustment();
-                    let top = f64::from(bounds.y());
-                    let bottom = top + f64::from(bounds.height());
-                    let view_top = vadj.value();
-                    let view_bottom = view_top + vadj.page_size();
-                    if top < view_top {
-                        vadj.set_value(top);
-                    } else if bottom > view_bottom {
-                        vadj.set_value((bottom - vadj.page_size()).max(0.0));
-                    }
+        if let Some(idx) = next
+            && let Some(row) = rows.get(idx)
+        {
+            row.widget.add_css_class("help-row-selected");
+            if let Some(bounds) = row.widget.compute_bounds(&self.results_box) {
+                let vadj = self.scrolled.vadjustment();
+                let top = f64::from(bounds.y());
+                let bottom = top + f64::from(bounds.height());
+                let view_top = vadj.value();
+                let view_bottom = view_top + vadj.page_size();
+                if top < view_top {
+                    vadj.set_value(top);
+                } else if bottom > view_bottom {
+                    vadj.set_value((bottom - vadj.page_size()).max(0.0));
                 }
             }
         }

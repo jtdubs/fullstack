@@ -226,24 +226,24 @@ fn load_css_and_theme(cfg: &Config) {
     }
 
     // 3. Optional user CSS override ($XDG_CONFIG_HOME/fullstack/style.css).
-    if let Some(user_css_path) = config::user_css_path() {
-        if user_css_path.exists() {
-            match fs::read_to_string(&user_css_path) {
-                Ok(css) => {
-                    let user_provider = CssProvider::new();
-                    user_provider.load_from_data(&css);
-                    gtk4::style_context_add_provider_for_display(
-                        &display,
-                        &user_provider,
-                        gtk4::STYLE_PROVIDER_PRIORITY_USER,
-                    );
-                }
-                Err(err) => {
-                    eprintln!(
-                        "fullstack: failed to read {}: {err}",
-                        user_css_path.display()
-                    );
-                }
+    if let Some(user_css_path) = config::user_css_path()
+        && user_css_path.exists()
+    {
+        match fs::read_to_string(&user_css_path) {
+            Ok(css) => {
+                let user_provider = CssProvider::new();
+                user_provider.load_from_data(&css);
+                gtk4::style_context_add_provider_for_display(
+                    &display,
+                    &user_provider,
+                    gtk4::STYLE_PROVIDER_PRIORITY_USER,
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "fullstack: failed to read {}: {err}",
+                    user_css_path.display()
+                );
             }
         }
     }
@@ -556,34 +556,32 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
             if !ctrl && !alt && entry_ref.selection_bounds().is_none() {
                 let current = entry_ref.text().to_string();
                 let at_end = entry_ref.position() as usize == current.chars().count();
-                if at_end {
-                    if let Some(op) = instant_op_for_key(&current, key) {
-                        let line = if current.is_empty() {
-                            op.to_string()
-                        } else {
-                            format!("{current} {op}")
-                        };
-                        let result = {
-                            let mut st = state.borrow_mut();
-                            let res = st.calc.eval_line(&line);
-                            if res.is_ok() {
-                                st.record_history(&line);
-                                st.save_if_enabled(Some(win.width()), Some(win.height()));
-                            }
-                            res
-                        };
-                        match result {
-                            Ok(()) => {
-                                entry_ref.set_text("");
-                                ui.clear_error();
-                                ui.refresh(&state.borrow().calc);
-                            }
-                            Err(err) => {
-                                ui.show_error(&err.to_string());
-                            }
+                if at_end && let Some(op) = instant_op_for_key(&current, key) {
+                    let line = if current.is_empty() {
+                        op.to_string()
+                    } else {
+                        format!("{current} {op}")
+                    };
+                    let result = {
+                        let mut st = state.borrow_mut();
+                        let res = st.calc.eval_line(&line);
+                        if res.is_ok() {
+                            st.record_history(&line);
+                            st.save_if_enabled(Some(win.width()), Some(win.height()));
                         }
-                        return glib::Propagation::Stop;
+                        res
+                    };
+                    match result {
+                        Ok(()) => {
+                            entry_ref.set_text("");
+                            ui.clear_error();
+                            ui.refresh(&state.borrow().calc);
+                        }
+                        Err(err) => {
+                            ui.show_error(&err.to_string());
+                        }
                     }
+                    return glib::Propagation::Stop;
                 }
             }
 

@@ -1006,10 +1006,10 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
 
     match lhs {
         Value::Scalar(base) => {
-            if exp_dec.fract().is_zero() {
-                if let Some(ei) = exp_dec.to_i8() {
-                    return Ok(Value::Scalar(decimal_powi(base, ei)?));
-                }
+            if exp_dec.fract().is_zero()
+                && let Some(ei) = exp_dec.to_i8()
+            {
+                return Ok(Value::Scalar(decimal_powi(base, ei)?));
             }
             let b = base.to_f64().ok_or(CalcError::Overflow)?;
             let e = exp_dec.to_f64().ok_or(CalcError::Overflow)?;

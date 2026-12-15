@@ -546,10 +546,10 @@ fn choose_si_prefix(val: Decimal) -> (Decimal, &'static str, Decimal) {
         ("p", Decimal::new(1, 12)),
     ];
     for (prefix, scale) in prefixes {
-        if abs >= scale {
-            if let Some(scaled) = val.checked_div(scale) {
-                return (scaled, prefix, scale);
-            }
+        if abs >= scale
+            && let Some(scaled) = val.checked_div(scale)
+        {
+            return (scaled, prefix, scale);
         }
     }
     (val, "", Decimal::ONE)

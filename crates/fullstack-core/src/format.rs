@@ -78,10 +78,11 @@ pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
         norm = Decimal::ZERO;
     }
 
-    if opts.number_base != NumberBase::Dec && norm.fract().is_zero() {
-        if let Some(n) = norm.to_i128() {
-            return format_radix(n, opts.number_base);
-        }
+    if opts.number_base != NumberBase::Dec
+        && norm.fract().is_zero()
+        && let Some(n) = norm.to_i128()
+    {
+        return format_radix(n, opts.number_base);
     }
 
     match opts.number_format {

@@ -43,10 +43,10 @@ impl PersistedSession {
 
 /// Resolve `$XDG_STATE_HOME/fullstack`, falling back to `$HOME/.local/state/fullstack`.
 pub fn state_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = env::var("XDG_STATE_HOME") {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("fullstack"));
-        }
+    if let Ok(xdg) = env::var("XDG_STATE_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("fullstack"));
     }
     env::var("HOME").ok().filter(|h| !h.is_empty()).map(|h| {
         PathBuf::from(h)

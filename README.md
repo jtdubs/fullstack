@@ -7,7 +7,7 @@
     <a href="https://github.com/jtdubs/fullstack/actions/workflows/ci.yml"><img src="https://github.com/jtdubs/fullstack/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT--0-blue.svg" alt="License: MIT-0" /></a>
     <a href="https://github.com/jtdubs/fullstack/releases"><img src="https://img.shields.io/github/v/release/jtdubs/fullstack" alt="Release" /></a>
-    <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.85%2B-orange.svg" alt="Rust 1.85+" /></a>
+    <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.100%2B-orange.svg" alt="Rust 1.100+" /></a>
   </p>
 
   <p>
@@ -58,7 +58,7 @@
   ```
   (A standalone headless `fscalc` `.deb` is also published for servers and terminal-only machines.)
 - **Arch Linux / Nix / Fedora**: See [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD), [`flake.nix`](flake.nix), and [`packaging/fedora/fullstack.spec`](packaging/fedora/fullstack.spec).
-- **From Source**: Requires Rust 1.85+ and GTK4 development headers (`libgtk-4-dev` on Debian/Ubuntu, `gtk4-devel` on Fedora, `gtk4` on Arch; not needed if building `fullstack-cli` alone):
+- **From Source**: Requires Rust 1.100+ and GTK4 development headers (`libgtk-4-dev` on Debian/Ubuntu, `gtk4-devel` on Fedora, `gtk4` on Arch; not needed if building `fullstack-cli` alone):
   ```bash
   just presubmit
   just install

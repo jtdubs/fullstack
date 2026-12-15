@@ -219,10 +219,10 @@ impl Config {
             let escaped = family.replace('\\', "\\\\").replace('"', "\\\"");
             font_rules.push_str(&format!("font-family: \"{escaped}\", monospace; "));
         }
-        if let Some(size) = self.font.size {
-            if size > 0.0 {
-                font_rules.push_str(&format!("font-size: {size}pt; "));
-            }
+        if let Some(size) = self.font.size
+            && size > 0.0
+        {
+            font_rules.push_str(&format!("font-size: {size}pt; "));
         }
         if !font_rules.is_empty() {
             css.push_str(&format!("window, .command-entry {{ {font_rules}}}\n"));
@@ -457,10 +457,10 @@ fn parse_base(s: &str) -> Result<NumberBase, String> {
 
 /// Resolve `$XDG_CONFIG_HOME/fullstack`, falling back to `$HOME/.config/fullstack`.
 pub fn config_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("fullstack"));
-        }
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("fullstack"));
     }
     env::var("HOME")
         .ok()
@@ -749,12 +749,12 @@ impl<'a> KdlParser<'a> {
 
     fn parse_arg_or_prop(&mut self) -> Result<ArgOrProp, String> {
         let saved = self.pos;
-        if let Ok(key) = self.parse_ident_or_string() {
-            if self.peek() == Some(b'=') {
-                self.pos += 1;
-                let val = self.parse_value()?;
-                return Ok(ArgOrProp::Prop(key, val));
-            }
+        if let Ok(key) = self.parse_ident_or_string()
+            && self.peek() == Some(b'=')
+        {
+            self.pos += 1;
+            let val = self.parse_value()?;
+            return Ok(ArgOrProp::Prop(key, val));
         }
         self.pos = saved;
         let val = self.parse_value()?;
@@ -780,10 +780,10 @@ impl<'a> KdlParser<'a> {
             "null" | "#null" => Ok(KdlValue::Null),
             _ => {
                 let cleaned = tok.replace('_', "");
-                if let Ok(n) = cleaned.parse::<f64>() {
-                    if n.is_finite() {
-                        return Ok(KdlValue::Num(n));
-                    }
+                if let Ok(n) = cleaned.parse::<f64>()
+                    && n.is_finite()
+                {
+                    return Ok(KdlValue::Num(n));
                 }
                 Ok(KdlValue::Str(tok))
             }
