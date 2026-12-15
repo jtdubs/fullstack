@@ -67,6 +67,7 @@ impl fmt::Display for Value {
 struct Snapshot {
     stack: Vec<Value>,
     vars: BTreeMap<String, Value>,
+    last_x: Option<Value>,
     format_options: FormatOptions,
     angle_mode: AngleMode,
 }
@@ -76,6 +77,8 @@ struct Snapshot {
 pub struct CalculatorState {
     pub stack: Vec<Value>,
     pub vars: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub last_x: Option<Value>,
     pub format_options: FormatOptions,
     pub angle_mode: AngleMode,
 }
@@ -85,6 +88,7 @@ pub struct CalculatorState {
 pub struct Calculator {
     stack: Vec<Value>,
     vars: BTreeMap<String, Value>,
+    last_x: Option<Value>,
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
     format_options: FormatOptions,
@@ -108,6 +112,7 @@ impl Calculator {
         Self {
             stack: state.stack,
             vars: state.vars,
+            last_x: state.last_x,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             format_options: state.format_options,
@@ -119,6 +124,7 @@ impl Calculator {
         CalculatorState {
             stack: self.stack.clone(),
             vars: self.vars.clone(),
+            last_x: self.last_x.clone(),
             format_options: self.format_options,
             angle_mode: self.angle_mode,
         }
@@ -134,6 +140,10 @@ impl Calculator {
 
     pub fn vars(&self) -> &BTreeMap<String, Value> {
         &self.vars
+    }
+
+    pub fn last_x(&self) -> Option<&Value> {
+        self.last_x.as_ref()
     }
 
     pub fn format_options(&self) -> FormatOptions {
@@ -172,6 +182,7 @@ impl Calculator {
         let current = Snapshot {
             stack: std::mem::replace(&mut self.stack, prev.stack),
             vars: std::mem::replace(&mut self.vars, prev.vars),
+            last_x: std::mem::replace(&mut self.last_x, prev.last_x),
             format_options: std::mem::replace(&mut self.format_options, prev.format_options),
             angle_mode: std::mem::replace(&mut self.angle_mode, prev.angle_mode),
         };
@@ -184,6 +195,7 @@ impl Calculator {
         let current = Snapshot {
             stack: std::mem::replace(&mut self.stack, next.stack),
             vars: std::mem::replace(&mut self.vars, next.vars),
+            last_x: std::mem::replace(&mut self.last_x, next.last_x),
             format_options: std::mem::replace(&mut self.format_options, next.format_options),
             angle_mode: std::mem::replace(&mut self.angle_mode, next.angle_mode),
         };
@@ -229,6 +241,7 @@ impl Calculator {
         let mut ctx = EvalCtx {
             stack: self.stack.clone(),
             vars: self.vars.clone(),
+            last_x: self.last_x.clone(),
             opts: self.format_options,
             angle_mode: self.angle_mode,
         };
@@ -238,12 +251,14 @@ impl Calculator {
 
         let state_changed = ctx.stack != self.stack
             || ctx.vars != self.vars
+            || ctx.last_x != self.last_x
             || ctx.opts != self.format_options
             || ctx.angle_mode != self.angle_mode;
         if state_changed {
             let prev = Snapshot {
                 stack: std::mem::replace(&mut self.stack, ctx.stack),
                 vars: std::mem::replace(&mut self.vars, ctx.vars),
+                last_x: std::mem::replace(&mut self.last_x, ctx.last_x),
                 format_options: std::mem::replace(&mut self.format_options, ctx.opts),
                 angle_mode: std::mem::replace(&mut self.angle_mode, ctx.angle_mode),
             };
@@ -257,6 +272,7 @@ impl Calculator {
         Snapshot {
             stack: self.stack.clone(),
             vars: self.vars.clone(),
+            last_x: self.last_x.clone(),
             format_options: self.format_options,
             angle_mode: self.angle_mode,
         }
@@ -273,6 +289,7 @@ impl Calculator {
 pub(super) struct EvalCtx {
     pub(super) stack: Vec<Value>,
     pub(super) vars: BTreeMap<String, Value>,
+    pub(super) last_x: Option<Value>,
     pub(super) opts: FormatOptions,
     pub(super) angle_mode: AngleMode,
 }

@@ -154,6 +154,15 @@ mod tests {
         let loaded = load_session_from(&path).unwrap();
         assert_eq!(loaded, sess);
 
+        // Older session JSON missing `last_x` still deserializes cleanly.
+        let mut json_val = serde_json::to_value(&sess).unwrap();
+        json_val["calculator"]
+            .as_object_mut()
+            .unwrap()
+            .remove("last_x");
+        let legacy: PersistedSession = serde_json::from_value(json_val).unwrap();
+        assert_eq!(legacy.calculator.last_x, None);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

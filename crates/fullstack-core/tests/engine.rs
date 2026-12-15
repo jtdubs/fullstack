@@ -771,3 +771,203 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn lastx_tracks_compute_ops_and_persists() {
+    let mut calc = Calculator::new();
+    // Before any compute op, lastx errors cleanly.
+    assert!(matches!(
+        calc.eval_line("lastx"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+
+    // Binary op saves top-of-stack operand (rhs).
+    calc.eval_line("10 4 /").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "2.5");
+    assert_eq!(calc.last_x().unwrap().to_string(), "4");
+
+    // Pure stack shuffles and mode changes do not overwrite last_x.
+    calc.eval_line("dup swap drop hex dec degmode radmode")
+        .unwrap();
+    assert_eq!(calc.last_x().unwrap().to_string(), "4");
+
+    // `lastx` / `lx` recalls it without mutating last_x.
+    calc.eval_line("lastx").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "4");
+    calc.eval_line("drop lx").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "4");
+
+    // Unary quantity op saves the quantity.
+    calc.eval_line("clear 3m scalar").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "3");
+    calc.eval_line("lastx").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "3 m");
+
+    // Failed op does not overwrite last_x.
+    assert!(calc.eval_line("0 /").is_err());
+    assert_eq!(calc.last_x().unwrap().to_string(), "3 m");
+
+    // Undo / redo restores last_x.
+    calc.eval_line("clear 9 sqrt").unwrap();
+    assert_eq!(calc.last_x().unwrap().to_string(), "9");
+    calc.undo().unwrap();
+    assert_eq!(calc.last_x().unwrap().to_string(), "3 m");
+    calc.redo().unwrap();
+    assert_eq!(calc.last_x().unwrap().to_string(), "9");
+
+    // State export / import preserves last_x.
+    let state = calc.export_state();
+    let restored = Calculator::from_state(state);
+    assert_eq!(restored.last_x().unwrap().to_string(), "9");
+}
+
+#[test]
+fn stat_functions_scalars_and_units() {
+    // Classic dataset: [2, 4, 4, 4, 5, 5, 7, 9] -> mean=5, pvar=4, pstdev=2, var=32/7.
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 smin"]), "2");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 minimum"]), "2");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 smax"]), "9");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 max"]), "9");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 maximum"]), "9");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 median"]), "4.5");
+    assert_eq!(eval_top(&["10 2 8 med"]), "8");
+    assert_eq!(eval_top(&["2 3 4 prod"]), "24");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pvar"]), "4");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pstdev"]), "2");
+    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pdev"]), "2");
+
+    let mut calc = Calculator::new();
+    calc.eval_line("2 4 4 4 5 5 7 9 var").unwrap();
+    assert_approx(calc.top().unwrap(), 32.0 / 7.0, None, 1e-9);
+    calc.eval_line("clear 2 4 4 4 5 5 7 9 stdev").unwrap();
+    assert_approx(calc.top().unwrap(), (32.0_f64 / 7.0).sqrt(), None, 1e-9);
+    calc.eval_line("clear 2 4 4 4 5 5 7 9 sdev").unwrap();
+    assert_approx(calc.top().unwrap(), (32.0_f64 / 7.0).sqrt(), None, 1e-9);
+
+    // Single-element population variance/stdev = 0; sample variance/stdev underflows.
+    assert_eq!(eval_top(&["42 pvar"]), "0");
+    assert_eq!(eval_top(&["42 pstdev"]), "0");
+    let mut calc = Calculator::new();
+    calc.eval_line("42").unwrap();
+    assert!(matches!(
+        calc.eval_line("var"),
+        Err(CalcError::StackUnderflow { needed: 2, .. })
+    ));
+    assert!(matches!(
+        calc.eval_line("stdev"),
+        Err(CalcError::StackUnderflow { needed: 2, .. })
+    ));
+
+    // Unit-aware stats convert to bottom item's unit.
+    assert_eq!(eval_top(&["1m 50cm 200cm smin"]), "0.5 m");
+    assert_eq!(eval_top(&["1m 50cm 200cm smax"]), "2 m");
+    assert_eq!(eval_top(&["1m 50cm 200cm median"]), "1 m");
+    assert_eq!(eval_top(&["2m 4m 6m stdev"]), "2 m");
+    assert_eq!(eval_top(&["2m 4m 6m var"]), "4 m^2");
+    assert_eq!(eval_top(&["2m 3m 4m prod"]), "24 m^3");
+
+    // Affine temperatures work for order stats, rejected for variance/stdev.
+    assert_eq!(eval_top(&["0degC 212degF 20degC median"]), "20 degC");
+    assert_eq!(eval_top(&["0degC 212degF 20degC smax"]), "100 degC");
+    let mut calc = Calculator::new();
+    calc.eval_line("20degC 30degC").unwrap();
+    assert!(matches!(
+        calc.eval_line("stdev"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+
+    // Dimension mismatch fails cleanly.
+    let mut calc = Calculator::new();
+    calc.eval_line("1m 2s").unwrap();
+    assert!(matches!(
+        calc.eval_line("smin"),
+        Err(CalcError::DimensionMismatch { .. })
+    ));
+}
+
+#[test]
+fn programmer_functions_and_unit_non_collision() {
+    // Unsigned & signed width casts.
+    assert_eq!(eval_top(&["0x0f ~ u8"]), "240");
+    assert_eq!(eval_top(&["0x1234 u8"]), "52");
+    assert_eq!(eval_top(&["0x12345 u16"]), "9029");
+    assert_eq!(eval_top(&["-1 u32"]), "4294967295");
+    let mut calc = Calculator::new();
+    calc.eval_line("-1 u64").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Decimal::from(u64::MAX))));
+    calc.eval_line("hex").unwrap();
+    assert_eq!(
+        calc.format_value(calc.top().unwrap()).0,
+        "0xffff_ffff_ffff_ffff"
+    );
+    assert_eq!(eval_top(&["0xff i8"]), "-1");
+    assert_eq!(eval_top(&["0x80 i8"]), "-128");
+    assert_eq!(eval_top(&["0x8000 i16"]), "-32768");
+    assert_eq!(eval_top(&["0xffffffff i32"]), "-1");
+    assert_eq!(eval_top(&["0xffffffffffffffff i64"]), "-1");
+
+    // Bit inspection.
+    assert_eq!(eval_top(&["0 popcnt"]), "0");
+    assert_eq!(eval_top(&["0b101101 popcnt"]), "4");
+    assert_eq!(eval_top(&["0x1000 ctz"]), "12");
+    assert_eq!(eval_top(&["-8 ctz"]), "3");
+    assert_eq!(eval_top(&["0 bitlen"]), "0");
+    assert_eq!(eval_top(&["1 bitlen"]), "1");
+    assert_eq!(eval_top(&["255 bitlen"]), "8");
+    assert_eq!(eval_top(&["256 bitlen"]), "9");
+
+    // Domain errors on popcnt/bitlen/ctz.
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("-1 popcnt"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("-1 bitlen"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("0 ctz"),
+        Err(CalcError::MathDomainError(_))
+    ));
+
+    // Byte swaps.
+    assert_eq!(eval_top(&["0x1234 bswap16"]), "13330"); // 0x3412
+    assert_eq!(eval_top(&["0x12345678 bswap32"]), "2018915346"); // 0x78563412
+    calc.eval_line("clear 0x0102030405060708 bswap64").unwrap();
+    assert_eq!(
+        calc.top(),
+        Some(&Value::Scalar(Decimal::from(0x0807_0605_0403_0201u64)))
+    );
+
+    // Mask & pow2 helpers.
+    assert_eq!(eval_top(&["0 mask"]), "0");
+    assert_eq!(eval_top(&["8 mask"]), "255");
+    assert_eq!(eval_top(&["32 mask"]), "4294967295");
+    calc.eval_line("clear 96 mask").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Decimal::MAX)));
+    assert_eq!(eval_top(&["0 pow2"]), "1");
+    assert_eq!(eval_top(&["5 pow2"]), "32");
+    assert_eq!(eval_top(&["16 pow2"]), "65536");
+
+    assert!(matches!(
+        calc.eval_line("-1 mask"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("97 mask"),
+        Err(CalcError::Overflow)
+    ));
+    assert!(matches!(
+        calc.eval_line("-1 pow2"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("96 pow2"),
+        Err(CalcError::Overflow)
+    ));
+
+    // Verify `min` (minute) and `bit` (data bit) units are not shadowed by new commands.
+    assert_eq!(eval_top(&["300s min to"]), "5 min");
+    assert_eq!(eval_top(&["16bit B to"]), "2 B");
+}

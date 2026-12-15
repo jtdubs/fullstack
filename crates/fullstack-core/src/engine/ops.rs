@@ -61,7 +61,85 @@ fn pop2(stack: &mut Vec<Value>, op: &str) -> Result<(Value, Value), CalcError> {
     Ok((lhs, rhs))
 }
 
+fn saves_last_x(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::Add
+            | Command::Sub
+            | Command::Mul
+            | Command::Div
+            | Command::Pow
+            | Command::Mod
+            | Command::Neg
+            | Command::Inv
+            | Command::Sqrt
+            | Command::Abs
+            | Command::Sin
+            | Command::Cos
+            | Command::Tan
+            | Command::Asin
+            | Command::Acos
+            | Command::Atan
+            | Command::Atan2
+            | Command::Hypot
+            | Command::Fact
+            | Command::Gcd
+            | Command::Lcm
+            | Command::Sinh
+            | Command::Cosh
+            | Command::Tanh
+            | Command::Ln
+            | Command::Log10
+            | Command::Log2
+            | Command::Exp
+            | Command::Floor
+            | Command::Ceil
+            | Command::Round
+            | Command::BitAnd
+            | Command::BitOr
+            | Command::BitXor
+            | Command::BitNot
+            | Command::Shl
+            | Command::Shr
+            | Command::U8
+            | Command::U16
+            | Command::U32
+            | Command::U64
+            | Command::I8
+            | Command::I16
+            | Command::I32
+            | Command::I64
+            | Command::PopCnt
+            | Command::Ctz
+            | Command::BitLen
+            | Command::Bswap16
+            | Command::Bswap32
+            | Command::Bswap64
+            | Command::Mask
+            | Command::Pow2
+            | Command::Sum
+            | Command::Mean
+            | Command::Min
+            | Command::Max
+            | Command::Median
+            | Command::Prod
+            | Command::Stdev
+            | Command::Pstdev
+            | Command::Var
+            | Command::Pvar
+            | Command::To
+            | Command::Scalar
+            | Command::Simplify
+            | Command::Si
+    )
+}
+
 fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
+    let saved_x = if saves_last_x(&cmd) {
+        ctx.stack.last().cloned()
+    } else {
+        None
+    };
     let stack = &mut ctx.stack;
     match cmd {
         Command::Add => {
@@ -201,6 +279,70 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Shl => apply_bitwise_shift(stack, "shl", false)?,
         Command::Shr => apply_bitwise_shift(stack, "shr", true)?,
+        Command::U8 => apply_int_transform(stack, "u8", |a| Ok(i128::from(a as u8)))?,
+        Command::U16 => apply_int_transform(stack, "u16", |a| Ok(i128::from(a as u16)))?,
+        Command::U32 => apply_int_transform(stack, "u32", |a| Ok(i128::from(a as u32)))?,
+        Command::U64 => apply_int_transform(stack, "u64", |a| Ok(i128::from(a as u64)))?,
+        Command::I8 => apply_int_transform(stack, "i8", |a| Ok(i128::from(a as i8)))?,
+        Command::I16 => apply_int_transform(stack, "i16", |a| Ok(i128::from(a as i16)))?,
+        Command::I32 => apply_int_transform(stack, "i32", |a| Ok(i128::from(a as i32)))?,
+        Command::I64 => apply_int_transform(stack, "i64", |a| Ok(i128::from(a as i64)))?,
+        Command::PopCnt => apply_int_transform(stack, "popcnt", |a| {
+            if a < 0 {
+                return Err(CalcError::MathDomainError(
+                    "`popcnt` requires a non-negative integer (mask with e.g. `u64` first)".into(),
+                ));
+            }
+            Ok(i128::from((a as u128).count_ones()))
+        })?,
+        Command::Ctz => apply_int_transform(stack, "ctz", |a| {
+            if a == 0 {
+                return Err(CalcError::MathDomainError(
+                    "`ctz` is undefined for 0".into(),
+                ));
+            }
+            Ok(i128::from(a.trailing_zeros()))
+        })?,
+        Command::BitLen => apply_int_transform(stack, "bitlen", |a| {
+            if a < 0 {
+                return Err(CalcError::MathDomainError(
+                    "`bitlen` requires a non-negative integer (mask with e.g. `u64` first)".into(),
+                ));
+            }
+            Ok(i128::from(128 - (a as u128).leading_zeros()))
+        })?,
+        Command::Bswap16 => apply_int_transform(stack, "bswap16", |a| {
+            Ok(i128::from((a as u16).swap_bytes()))
+        })?,
+        Command::Bswap32 => apply_int_transform(stack, "bswap32", |a| {
+            Ok(i128::from((a as u32).swap_bytes()))
+        })?,
+        Command::Bswap64 => apply_int_transform(stack, "bswap64", |a| {
+            Ok(i128::from((a as u64).swap_bytes()))
+        })?,
+        Command::Mask => apply_int_transform(stack, "mask", |n| {
+            if n < 0 {
+                return Err(CalcError::MathDomainError(
+                    "`mask` requires a non-negative bit width".into(),
+                ));
+            }
+            if n > 96 {
+                return Err(CalcError::Overflow);
+            }
+            let width = n as u32;
+            Ok(((1u128 << width) - 1) as i128)
+        })?,
+        Command::Pow2 => apply_int_transform(stack, "pow2", |n| {
+            if n < 0 {
+                return Err(CalcError::MathDomainError(
+                    "`pow2` requires a non-negative integer exponent".into(),
+                ));
+            }
+            if n > 95 {
+                return Err(CalcError::Overflow);
+            }
+            Ok((1u128 << (n as u32)) as i128)
+        })?,
 
         // --- Stack operations ---
         Command::Dup => {
@@ -270,6 +412,12 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             let picked = stack[stack.len() - level].clone();
             stack.push(picked);
         }
+        Command::LastX => {
+            let last = ctx.last_x.clone().ok_or_else(|| {
+                CalcError::InvalidOperation("no previous X value stored yet".into())
+            })?;
+            stack.push(last);
+        }
         Command::Sum => {
             if stack.is_empty() {
                 return Err(CalcError::StackUnderflow {
@@ -311,6 +459,112 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
             }
             let avg = eval_mul_div(acc, Value::Scalar(count), true)?;
             stack.push(avg);
+        }
+        Command::Min => {
+            let (nums, unit) = collect_compatible_values(stack, "smin", 1)?;
+            let val = nums.into_iter().min().expect("len >= 1");
+            stack.push(wrap_stat_value(val, unit));
+        }
+        Command::Max => {
+            let (nums, unit) = collect_compatible_values(stack, "smax", 1)?;
+            let val = nums.into_iter().max().expect("len >= 1");
+            stack.push(wrap_stat_value(val, unit));
+        }
+        Command::Median => {
+            let (mut nums, unit) = collect_compatible_values(stack, "median", 1)?;
+            nums.sort();
+            let mid = nums.len() / 2;
+            let med = if nums.len() % 2 == 1 {
+                nums[mid]
+            } else {
+                nums[mid - 1]
+                    .checked_add(nums[mid])
+                    .ok_or(CalcError::Overflow)?
+                    .checked_div(Decimal::TWO)
+                    .ok_or(CalcError::Overflow)?
+            };
+            stack.push(wrap_stat_value(med, unit));
+        }
+        Command::Prod => {
+            if stack.is_empty() {
+                return Err(CalcError::StackUnderflow {
+                    op: "prod".into(),
+                    needed: 1,
+                    available: 0,
+                });
+            }
+            let mut items = stack.drain(..);
+            let mut acc = items.next().expect("non-empty");
+            if matches!(acc, Value::Unit(_) | Value::Ident(_)) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot compute product of a bare Unit or identifier".into(),
+                ));
+            }
+            for item in items {
+                if matches!(item, Value::Unit(_) | Value::Ident(_)) {
+                    return Err(CalcError::InvalidOperation(
+                        "cannot compute product of a bare Unit or identifier".into(),
+                    ));
+                }
+                acc = eval_mul_div(acc, item, false)?;
+            }
+            stack.push(acc);
+        }
+        Command::Stdev => {
+            let (nums, unit) = collect_compatible_values(stack, "stdev", 2)?;
+            if let Some(ref u) = unit {
+                reject_affine_temp(u, "stdev")?;
+            }
+            let var = compute_variance(&nums, true)?;
+            let sd = var.sqrt().ok_or(CalcError::Overflow)?;
+            stack.push(wrap_stat_value(sd, unit));
+        }
+        Command::Pstdev => {
+            let (nums, unit) = collect_compatible_values(stack, "pstdev", 1)?;
+            if let Some(ref u) = unit {
+                reject_affine_temp(u, "pstdev")?;
+            }
+            let var = compute_variance(&nums, false)?;
+            let sd = var.sqrt().ok_or(CalcError::Overflow)?;
+            stack.push(wrap_stat_value(sd, unit));
+        }
+        Command::Var => {
+            let (nums, unit) = collect_compatible_values(stack, "var", 2)?;
+            if let Some(ref u) = unit {
+                reject_affine_temp(u, "var")?;
+            }
+            let var = compute_variance(&nums, true)?;
+            let out = match unit {
+                Some(u) => {
+                    let u2 = u.powi(2)?;
+                    if u2.dim.is_zero() {
+                        Value::Scalar(var)
+                    } else {
+                        Value::Quantity(var, u2)
+                    }
+                }
+                None => Value::Scalar(var),
+            };
+            stack.push(out);
+        }
+        Command::Pvar => {
+            let (nums, unit) = collect_compatible_values(stack, "pvar", 1)?;
+            if let Some(ref u) = unit {
+                reject_affine_temp(u, "pvar")?;
+            }
+            let var = compute_variance(&nums, false)?;
+            let out = match unit {
+                Some(u) => {
+                    let u2 = u.powi(2)?;
+                    if u2.dim.is_zero() {
+                        Value::Scalar(var)
+                    } else {
+                        Value::Quantity(var, u2)
+                    }
+                }
+                None => Value::Scalar(var),
+            };
+            stack.push(out);
         }
         Command::Clear => {
             stack.clear();
@@ -560,6 +814,9 @@ fn apply_command(ctx: &mut EvalCtx, cmd: Command) -> Result<(), CalcError> {
                 j_per_k,
             ));
         }
+    }
+    if let Some(x) = saved_x {
+        ctx.last_x = Some(x);
     }
     Ok(())
 }
@@ -1147,6 +1404,121 @@ fn apply_bitwise_bin(
     let dec = i128_to_decimal(f(a, b))?;
     stack.push(Value::Scalar(dec));
     Ok(())
+}
+
+fn apply_int_transform(
+    stack: &mut Vec<Value>,
+    op: &str,
+    f: impl FnOnce(i128) -> Result<i128, CalcError>,
+) -> Result<(), CalcError> {
+    let v = pop1(stack, op)?;
+    let a = require_int_i128(v, op)?;
+    let res = f(a)?;
+    let dec = i128_to_decimal(res)?;
+    stack.push(Value::Scalar(dec));
+    Ok(())
+}
+
+fn collect_compatible_values(
+    stack: &mut Vec<Value>,
+    op: &'static str,
+    min_items: usize,
+) -> Result<(Vec<Decimal>, Option<UnitExpr>), CalcError> {
+    if stack.len() < min_items {
+        return Err(CalcError::StackUnderflow {
+            op: op.to_string(),
+            needed: min_items,
+            available: stack.len(),
+        });
+    }
+    let mut items = stack.drain(..);
+    let first = items.next().expect("non-empty");
+    match first {
+        Value::Scalar(n) => {
+            let mut nums = Vec::with_capacity(items.len() + 1);
+            nums.push(n);
+            for item in items {
+                match item {
+                    Value::Scalar(v) => nums.push(v),
+                    Value::Quantity(_, u) => {
+                        return Err(CalcError::DimensionMismatch {
+                            op,
+                            lhs: Dimension::ZERO,
+                            rhs: u.dim,
+                        });
+                    }
+                    Value::Unit(_) | Value::Ident(_) => {
+                        return Err(CalcError::InvalidOperation(format!(
+                            "cannot compute `{op}` of a bare Unit or identifier"
+                        )));
+                    }
+                }
+            }
+            Ok((nums, None))
+        }
+        Value::Quantity(n, u0) => {
+            let mut nums = Vec::with_capacity(items.len() + 1);
+            nums.push(n);
+            for item in items {
+                match item {
+                    Value::Quantity(v, u) => {
+                        if u.dim != u0.dim {
+                            return Err(CalcError::DimensionMismatch {
+                                op,
+                                lhs: u0.dim,
+                                rhs: u.dim,
+                            });
+                        }
+                        nums.push(u.convert_value(v, &u0)?);
+                    }
+                    Value::Scalar(_) => {
+                        return Err(CalcError::DimensionMismatch {
+                            op,
+                            lhs: u0.dim,
+                            rhs: Dimension::ZERO,
+                        });
+                    }
+                    Value::Unit(_) | Value::Ident(_) => {
+                        return Err(CalcError::InvalidOperation(format!(
+                            "cannot compute `{op}` of a bare Unit or identifier"
+                        )));
+                    }
+                }
+            }
+            Ok((nums, Some(u0)))
+        }
+        Value::Unit(_) | Value::Ident(_) => Err(CalcError::InvalidOperation(format!(
+            "cannot compute `{op}` of a bare Unit or identifier"
+        ))),
+    }
+}
+
+fn wrap_stat_value(val: Decimal, unit: Option<UnitExpr>) -> Value {
+    match unit {
+        Some(u) => Value::Quantity(val, u),
+        None => Value::Scalar(val),
+    }
+}
+
+fn compute_variance(nums: &[Decimal], sample: bool) -> Result<Decimal, CalcError> {
+    let count = Decimal::from(nums.len());
+    let mut sum = Decimal::ZERO;
+    for &x in nums {
+        sum = sum.checked_add(x).ok_or(CalcError::Overflow)?;
+    }
+    let mean = sum.checked_div(count).ok_or(CalcError::Overflow)?;
+    let mut sq_sum = Decimal::ZERO;
+    for &x in nums {
+        let diff = x.checked_sub(mean).ok_or(CalcError::Overflow)?;
+        let sq = diff.checked_mul(diff).ok_or(CalcError::Overflow)?;
+        sq_sum = sq_sum.checked_add(sq).ok_or(CalcError::Overflow)?;
+    }
+    let denom = if sample {
+        Decimal::from(nums.len() - 1)
+    } else {
+        count
+    };
+    sq_sum.checked_div(denom).ok_or(CalcError::Overflow)
 }
 
 fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Result<(), CalcError> {
