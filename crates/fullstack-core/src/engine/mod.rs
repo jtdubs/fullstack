@@ -3,12 +3,12 @@ mod ops;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CalcError;
-use crate::format::{FormatOptions, NumberBase, format_decimal, format_decimal_with};
+use crate::format::{FormatOptions, NumberBase, format_number, format_number_with};
 use crate::lexer::{self, Command, Token};
+use crate::number::Number;
 use crate::units::UnitExpr;
 
 const MAX_UNDO_HISTORY: usize = 500;
@@ -25,8 +25,8 @@ pub enum AngleMode {
 /// One of the five stack value types in `fullstack`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
-    Scalar(Decimal),
-    Quantity(Decimal, UnitExpr),
+    Scalar(Number),
+    Quantity(Number, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
     Block(String),
@@ -39,13 +39,13 @@ impl Value {
 
     pub fn format_parts_with(&self, opts: FormatOptions) -> (String, Option<String>) {
         match self {
-            Self::Scalar(n) => (format_decimal_with(*n, opts), None),
+            Self::Scalar(n) => (format_number_with(n, opts), None),
             Self::Quantity(n, u) => {
                 let dec_opts = FormatOptions {
                     number_base: NumberBase::Dec,
                     ..opts
                 };
-                (format_decimal_with(*n, dec_opts), Some(u.to_string()))
+                (format_number_with(n, dec_opts), Some(u.to_string()))
             }
             Self::Unit(u) => (String::new(), Some(u.to_string())),
             Self::Ident(name) => (format!("'{name}"), None),
@@ -57,8 +57,8 @@ impl Value {
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Scalar(n) => write!(f, "{}", format_decimal(*n)),
-            Self::Quantity(n, u) => write!(f, "{} {}", format_decimal(*n), u),
+            Self::Scalar(n) => write!(f, "{}", format_number(n)),
+            Self::Quantity(n, u) => write!(f, "{} {}", format_number(n), u),
             Self::Unit(u) => write!(f, "{}", u),
             Self::Ident(name) => write!(f, "'{name}"),
             Self::Block(body) => write!(f, "[{body}]"),

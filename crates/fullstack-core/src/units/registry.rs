@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use rust_decimal::Decimal;
-
+use crate::number::Number;
 use crate::units::{Dimension, TempScale, UnitExpr, UnitTerm};
 
 struct UnitRegistry {
@@ -47,14 +46,14 @@ fn registry() -> &'static UnitRegistry {
     REGISTRY.get_or_init(build_registry)
 }
 
-fn dec(s: &str) -> Decimal {
-    s.parse::<Decimal>().expect("valid static decimal")
+fn dec(s: &str) -> Number {
+    Number::from_static_decimal(s)
 }
 
-fn single_unit(symbol: &str, dim: Dimension, scale: Decimal) -> UnitExpr {
+fn single_unit(symbol: &str, dim: Dimension, scale: Number) -> UnitExpr {
     UnitExpr {
         dim,
-        scale,
+        scale: scale.clone(),
         temp_scale: None,
         terms: vec![UnitTerm {
             symbol: symbol.to_string(),
@@ -75,7 +74,7 @@ fn register_si_prefixed(
     map: &mut HashMap<String, UnitExpr>,
     base_symbol: &str,
     dim: Dimension,
-    base_scale: Decimal,
+    base_scale: Number,
     include_centi_deci: bool,
 ) {
     let prefixes: &[(&str, &str)] = &[
@@ -92,17 +91,17 @@ fn register_si_prefixed(
     ];
     map.insert(
         base_symbol.to_string(),
-        single_unit(base_symbol, dim, base_scale),
+        single_unit(base_symbol, dim, base_scale.clone()),
     );
     for &(prefix, mult) in prefixes {
         let sym = format!("{prefix}{base_symbol}");
-        let scale = base_scale * dec(mult);
+        let scale = base_scale.checked_mul(&dec(mult)).expect("valid SI scale");
         map.insert(sym.clone(), single_unit(&sym, dim, scale));
     }
     if include_centi_deci {
         for &(prefix, mult) in &[("c", "0.01"), ("d", "0.1")] {
             let sym = format!("{prefix}{base_symbol}");
-            let scale = base_scale * dec(mult);
+            let scale = base_scale.checked_mul(&dec(mult)).expect("valid SI scale");
             map.insert(sym.clone(), single_unit(&sym, dim, scale));
         }
     }
@@ -112,7 +111,7 @@ fn register_iec_prefixed(
     map: &mut HashMap<String, UnitExpr>,
     base_symbol: &str,
     dim: Dimension,
-    base_scale: Decimal,
+    base_scale: Number,
 ) {
     let prefixes: &[(&str, &str)] = &[
         ("Ki", "1024"),
@@ -123,7 +122,7 @@ fn register_iec_prefixed(
     ];
     for &(prefix, mult) in prefixes {
         let sym = format!("{prefix}{base_symbol}");
-        let scale = base_scale * dec(mult);
+        let scale = base_scale.checked_mul(&dec(mult)).expect("valid IEC scale");
         map.insert(sym.clone(), single_unit(&sym, dim, scale));
     }
 }
@@ -132,10 +131,10 @@ fn build_registry() -> UnitRegistry {
     let mut map = HashMap::new();
 
     // --- Length (SI base: m) ---
-    register_si_prefixed(&mut map, "m", Dimension::LENGTH, Decimal::ONE, true);
+    register_si_prefixed(&mut map, "m", Dimension::LENGTH, Number::one(), true);
     register_aliases(
         &mut map,
-        single_unit("m", Dimension::LENGTH, Decimal::ONE),
+        single_unit("m", Dimension::LENGTH, Number::one()),
         &["meter", "meters", "metre", "metres"],
     );
     register_aliases(
@@ -183,7 +182,7 @@ fn build_registry() -> UnitRegistry {
     );
     register_aliases(
         &mut map,
-        single_unit("kg", Dimension::MASS, Decimal::ONE),
+        single_unit("kg", Dimension::MASS, Number::one()),
         &["kilogram", "kilograms"],
     );
     register_aliases(
@@ -213,10 +212,10 @@ fn build_registry() -> UnitRegistry {
     );
 
     // --- Time (SI base: s) ---
-    register_si_prefixed(&mut map, "s", Dimension::TIME, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "s", Dimension::TIME, Number::one(), false);
     register_aliases(
         &mut map,
-        single_unit("s", Dimension::TIME, Decimal::ONE),
+        single_unit("s", Dimension::TIME, Number::one()),
         &["sec", "secs", "second", "seconds"],
     );
     register_aliases(
@@ -246,9 +245,9 @@ fn build_registry() -> UnitRegistry {
     );
 
     // --- Area aliases ---
-    let sq = |sym: &str, len_scale: Decimal| UnitExpr {
+    let sq = |sym: &str, len_scale: Number| UnitExpr {
         dim: Dimension::AREA,
-        scale: len_scale * len_scale,
+        scale: len_scale.checked_mul(&len_scale).expect("valid area scale"),
         temp_scale: None,
         terms: vec![UnitTerm {
             symbol: sym.to_string(),
@@ -257,7 +256,7 @@ fn build_registry() -> UnitRegistry {
             base_scale: len_scale,
         }],
     };
-    register_aliases(&mut map, sq("m", Decimal::ONE), &["m2", "sqm"]);
+    register_aliases(&mut map, sq("m", Number::one()), &["m2", "sqm"]);
     register_aliases(&mut map, sq("cm", dec("0.01")), &["cm2"]);
     register_aliases(&mut map, sq("km", dec("1000")), &["km2"]);
     register_aliases(&mut map, sq("ft", dec("0.3048")), &["ft2", "sqft"]);
@@ -286,9 +285,9 @@ fn build_registry() -> UnitRegistry {
         single_unit("mL", Dimension::VOLUME, dec("0.000001")),
         &["ml", "cc"],
     );
-    let cu = |sym: &str, len_scale: Decimal| UnitExpr {
+    let cu = |sym: &str, len_scale: Number| UnitExpr {
         dim: Dimension::VOLUME,
-        scale: len_scale * len_scale * len_scale,
+        scale: len_scale.powi(3).expect("valid volume scale"),
         temp_scale: None,
         terms: vec![UnitTerm {
             symbol: sym.to_string(),
@@ -297,7 +296,7 @@ fn build_registry() -> UnitRegistry {
             base_scale: len_scale,
         }],
     };
-    register_aliases(&mut map, cu("m", Decimal::ONE), &["m3"]);
+    register_aliases(&mut map, cu("m", Number::one()), &["m3"]);
     register_aliases(&mut map, cu("cm", dec("0.01")), &["cm3"]);
     register_aliases(&mut map, cu("ft", dec("0.3048")), &["ft3"]);
     register_aliases(&mut map, cu("in", dec("0.0254")), &["in3"]);
@@ -338,9 +337,9 @@ fn build_registry() -> UnitRegistry {
     );
 
     // --- Speed aliases (expanded into length/time terms so cancellation works automatically) ---
-    let speed = |l_sym: &str, l_scale: Decimal, t_sym: &str, t_scale: Decimal| UnitExpr {
+    let speed = |l_sym: &str, l_scale: Number, t_sym: &str, t_scale: Number| UnitExpr {
         dim: Dimension::VELOCITY,
-        scale: l_scale / t_scale,
+        scale: l_scale.checked_div(&t_scale).expect("valid speed scale"),
         temp_scale: None,
         terms: vec![
             UnitTerm {
@@ -374,9 +373,9 @@ fn build_registry() -> UnitRegistry {
     );
 
     // --- Temperature (affine scales) ---
-    let temp = |sym: &str, ts: TempScale, scale: Decimal| UnitExpr {
+    let temp = |sym: &str, ts: TempScale, scale: Number| UnitExpr {
         dim: Dimension::TEMPERATURE,
-        scale,
+        scale: scale.clone(),
         temp_scale: Some(ts),
         terms: vec![UnitTerm {
             symbol: sym.to_string(),
@@ -387,26 +386,26 @@ fn build_registry() -> UnitRegistry {
     };
     register_aliases(
         &mut map,
-        temp("K", TempScale::Kelvin, Decimal::ONE),
+        temp("K", TempScale::Kelvin, Number::one()),
         &["K", "kelvin"],
     );
     register_aliases(
         &mut map,
-        temp("degC", TempScale::Celsius, Decimal::ONE),
+        temp("degC", TempScale::Celsius, Number::one()),
         &["degC", "celsius"],
     );
     register_aliases(
         &mut map,
-        temp("degF", TempScale::Fahrenheit, dec("5") / dec("9")),
+        temp("degF", TempScale::Fahrenheit, Number::from_ratio(5, 9)),
         &["degF", "fahrenheit"],
     );
 
     // --- Data (SI base: Byte = 1, bit = 0.125) ---
-    register_si_prefixed(&mut map, "B", Dimension::DATA, Decimal::ONE, false);
-    register_iec_prefixed(&mut map, "B", Dimension::DATA, Decimal::ONE);
+    register_si_prefixed(&mut map, "B", Dimension::DATA, Number::one(), false);
+    register_iec_prefixed(&mut map, "B", Dimension::DATA, Number::one());
     register_aliases(
         &mut map,
-        single_unit("B", Dimension::DATA, Decimal::ONE),
+        single_unit("B", Dimension::DATA, Number::one()),
         &["byte", "bytes"],
     );
     register_si_prefixed(&mut map, "b", Dimension::DATA, dec("0.125"), false);
@@ -416,9 +415,9 @@ fn build_registry() -> UnitRegistry {
         single_unit("b", Dimension::DATA, dec("0.125")),
         &["bit", "bits"],
     );
-    let data_rate = |d_sym: &str, d_scale: Decimal| UnitExpr {
+    let data_rate = |d_sym: &str, d_scale: Number| UnitExpr {
         dim: Dimension::DATA.checked_sub(Dimension::TIME).unwrap(),
-        scale: d_scale,
+        scale: d_scale.clone(),
         temp_scale: None,
         terms: vec![
             UnitTerm {
@@ -431,7 +430,7 @@ fn build_registry() -> UnitRegistry {
                 symbol: "s".to_string(),
                 exp: -1,
                 base_dim: Dimension::TIME,
-                base_scale: Decimal::ONE,
+                base_scale: Number::one(),
             },
         ],
     };
@@ -441,42 +440,56 @@ fn build_registry() -> UnitRegistry {
     register_aliases(&mut map, data_rate("Gb", dec("125000000")), &["Gbps"]);
 
     // --- Angle (SI base: rad) ---
-    let pi = dec("3.1415926535897932384626433833");
+    let pi = Number::pi();
     register_aliases(
         &mut map,
-        single_unit("rad", Dimension::ANGLE, Decimal::ONE),
+        single_unit("rad", Dimension::ANGLE, Number::one()),
         &["rad", "radian", "radians"],
     );
     register_aliases(
         &mut map,
-        single_unit("deg", Dimension::ANGLE, pi / dec("180")),
+        single_unit(
+            "deg",
+            Dimension::ANGLE,
+            pi.checked_div(&Number::from_i64(180))
+                .expect("valid deg scale"),
+        ),
         &["deg", "degree", "degrees"],
     );
     register_aliases(
         &mut map,
-        single_unit("turn", Dimension::ANGLE, pi * dec("2")),
+        single_unit(
+            "turn",
+            Dimension::ANGLE,
+            pi.checked_mul(&Number::two()).expect("valid turn scale"),
+        ),
         &["turn", "turns", "rev"],
     );
     register_aliases(
         &mut map,
-        single_unit("grad", Dimension::ANGLE, pi / dec("200")),
+        single_unit(
+            "grad",
+            Dimension::ANGLE,
+            pi.checked_div(&Number::from_i64(200))
+                .expect("valid grad scale"),
+        ),
         &["grad", "gradian", "gradians"],
     );
 
     // --- SI Base (Current, Amount, Luminosity) & Derived Physics ---
-    register_si_prefixed(&mut map, "A", Dimension::CURRENT, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "mol", Dimension::AMOUNT, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "cd", Dimension::LUMINOSITY, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "A", Dimension::CURRENT, Number::one(), false);
+    register_si_prefixed(&mut map, "mol", Dimension::AMOUNT, Number::one(), false);
+    register_si_prefixed(&mut map, "cd", Dimension::LUMINOSITY, Number::one(), false);
 
-    register_si_prefixed(&mut map, "Hz", Dimension::FREQUENCY, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "N", Dimension::FORCE, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "Hz", Dimension::FREQUENCY, Number::one(), false);
+    register_si_prefixed(&mut map, "N", Dimension::FORCE, Number::one(), false);
     register_aliases(
         &mut map,
         single_unit("lbf", Dimension::FORCE, dec("4.4482216152605")),
         &["lbf"],
     );
 
-    register_si_prefixed(&mut map, "Pa", Dimension::PRESSURE, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "Pa", Dimension::PRESSURE, Number::one(), false);
     register_aliases(
         &mut map,
         single_unit("bar", Dimension::PRESSURE, dec("100000")),
@@ -503,7 +516,7 @@ fn build_registry() -> UnitRegistry {
         &["mmHg"],
     );
 
-    register_si_prefixed(&mut map, "J", Dimension::ENERGY, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "J", Dimension::ENERGY, Number::one(), false);
     register_aliases(
         &mut map,
         single_unit("cal", Dimension::ENERGY, dec("4.184")),
@@ -544,36 +557,36 @@ fn build_registry() -> UnitRegistry {
         &["eV"],
     );
 
-    register_si_prefixed(&mut map, "W", Dimension::POWER, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "W", Dimension::POWER, Number::one(), false);
     register_aliases(
         &mut map,
         single_unit("hp", Dimension::POWER, dec("745.6998715822702")),
         &["hp"],
     );
 
-    register_si_prefixed(&mut map, "C", Dimension::CHARGE, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "V", Dimension::VOLTAGE, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "ohm", Dimension::RESISTANCE, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "C", Dimension::CHARGE, Number::one(), false);
+    register_si_prefixed(&mut map, "V", Dimension::VOLTAGE, Number::one(), false);
+    register_si_prefixed(&mut map, "ohm", Dimension::RESISTANCE, Number::one(), false);
     register_aliases(
         &mut map,
-        single_unit("ohm", Dimension::RESISTANCE, Decimal::ONE),
+        single_unit("ohm", Dimension::RESISTANCE, Number::one()),
         &["Ω"],
     );
-    register_si_prefixed(&mut map, "S", Dimension::CONDUCTANCE, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "F", Dimension::CAPACITANCE, Decimal::ONE, false);
-    register_si_prefixed(&mut map, "H", Dimension::INDUCTANCE, Decimal::ONE, false);
+    register_si_prefixed(&mut map, "S", Dimension::CONDUCTANCE, Number::one(), false);
+    register_si_prefixed(&mut map, "F", Dimension::CAPACITANCE, Number::one(), false);
+    register_si_prefixed(&mut map, "H", Dimension::INDUCTANCE, Number::one(), false);
     register_si_prefixed(
         &mut map,
         "Wb",
         Dimension::MAGNETIC_FLUX,
-        Decimal::ONE,
+        Number::one(),
         false,
     );
     register_si_prefixed(
         &mut map,
         "T",
         Dimension::MAGNETIC_FLUX_DENSITY,
-        Decimal::ONE,
+        Number::one(),
         false,
     );
 

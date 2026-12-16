@@ -3,8 +3,8 @@
 ## 5-Type Stack Model
 
 Every stack entry is one of five types:
-- **`Scalar(Decimal)`** — a dimensionless number (`3`, `42.5`, `0xff`).
-- **`Quantity(Decimal, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
+- **`Scalar(Number)`** — a dimensionless number (`3`, `42.5`, `0xff`), stored as an exact rational when possible and promoted to a 256-bit float for irrationals/transcendentals.
+- **`Quantity(Number, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
 - **`Unit(UnitExpr)`** — a pure unit value (`km`, `km/hr`, `m^2`).
 - **`Ident(String)`** — a quoted variable identifier (`'x`, `'rate`).
 - **`Block(String)`** — a quoted expression / macro (`[inv swap inv + inv]`), validated at creation

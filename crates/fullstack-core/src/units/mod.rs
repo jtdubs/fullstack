@@ -1,12 +1,12 @@
 pub mod registry;
 
+use std::cmp::Ordering;
 use std::fmt;
 
-use rust_decimal::Decimal;
-use rust_decimal::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CalcError;
+use crate::number::Number;
 
 /// Fixed 9-element vector of physical dimension exponents:
 /// `[Length, Mass, Time, Current, Temperature, Amount, Luminosity, Data, Angle]`.
@@ -105,7 +105,7 @@ impl Dimension {
                     symbol: BASE_SYMBOLS[i].to_string(),
                     exp: self.0[i],
                     base_dim: BASE_DIMS[i],
-                    base_scale: Decimal::ONE,
+                    base_scale: Number::one(),
                 });
             }
         }
@@ -147,44 +147,31 @@ pub enum TempScale {
 }
 
 impl TempScale {
-    pub fn to_kelvin(self, value: Decimal) -> Result<Decimal, CalcError> {
+    pub fn to_kelvin(self, value: &Number) -> Result<Number, CalcError> {
+        let offset = Number::from_ratio(27315, 100);
         match self {
-            Self::Kelvin => Ok(value),
-            Self::Celsius => value
-                .checked_add(Decimal::new(27315, 2))
-                .ok_or(CalcError::Overflow),
+            Self::Kelvin => Ok(value.clone()),
+            Self::Celsius => value.checked_add(&offset),
             Self::Fahrenheit => {
                 // (F - 32) * 5 / 9 + 273.15
                 let c = value
-                    .checked_sub(Decimal::from(32))
-                    .ok_or(CalcError::Overflow)?
-                    .checked_mul(Decimal::from(5))
-                    .ok_or(CalcError::Overflow)?
-                    .checked_div(Decimal::from(9))
-                    .ok_or(CalcError::Overflow)?;
-                c.checked_add(Decimal::new(27315, 2))
-                    .ok_or(CalcError::Overflow)
+                    .checked_sub(&Number::from_i64(32))?
+                    .checked_mul(&Number::from_ratio(5, 9))?;
+                c.checked_add(&offset)
             }
         }
     }
 
-    pub fn from_kelvin(self, kelvin: Decimal) -> Result<Decimal, CalcError> {
+    pub fn from_kelvin(self, kelvin: &Number) -> Result<Number, CalcError> {
+        let offset = Number::from_ratio(27315, 100);
         match self {
-            Self::Kelvin => Ok(kelvin),
-            Self::Celsius => kelvin
-                .checked_sub(Decimal::new(27315, 2))
-                .ok_or(CalcError::Overflow),
+            Self::Kelvin => Ok(kelvin.clone()),
+            Self::Celsius => kelvin.checked_sub(&offset),
             Self::Fahrenheit => {
                 // (K - 273.15) * 9 / 5 + 32
-                let c = kelvin
-                    .checked_sub(Decimal::new(27315, 2))
-                    .ok_or(CalcError::Overflow)?;
-                c.checked_mul(Decimal::from(9))
-                    .ok_or(CalcError::Overflow)?
-                    .checked_div(Decimal::from(5))
-                    .ok_or(CalcError::Overflow)?
-                    .checked_add(Decimal::from(32))
-                    .ok_or(CalcError::Overflow)
+                let c = kelvin.checked_sub(&offset)?;
+                c.checked_mul(&Number::from_ratio(9, 5))?
+                    .checked_add(&Number::from_i64(32))
             }
         }
     }
@@ -196,7 +183,7 @@ pub struct UnitTerm {
     pub symbol: String,
     pub exp: i8,
     pub base_dim: Dimension,
-    pub base_scale: Decimal,
+    pub base_scale: Number,
 }
 
 /// A runtime unit expression combining dimensional exponents, SI scale factor,
@@ -205,7 +192,7 @@ pub struct UnitTerm {
 pub struct UnitExpr {
     pub dim: Dimension,
     /// Linear scale factor to canonical SI base units.
-    pub scale: Decimal,
+    pub scale: Number,
     /// Present only for pure single affine temperature units (`K`, `degC`, `degF`).
     pub temp_scale: Option<TempScale>,
     pub terms: Vec<UnitTerm>,
@@ -227,14 +214,14 @@ impl UnitExpr {
         };
         Self {
             dim,
-            scale: Decimal::ONE,
+            scale: Number::one(),
             temp_scale,
             terms: dim.to_si_terms(),
         }
     }
 
     /// Convert a numeric value from `self` into `target`.
-    pub fn convert_value(&self, value: Decimal, target: &Self) -> Result<Decimal, CalcError> {
+    pub fn convert_value(&self, value: &Number, target: &Self) -> Result<Number, CalcError> {
         if self.dim != target.dim {
             return Err(CalcError::DimensionMismatch {
                 op: "convert",
@@ -244,13 +231,13 @@ impl UnitExpr {
         }
         if let (Some(src_t), Some(dst_t)) = (self.temp_scale, target.temp_scale) {
             let k = src_t.to_kelvin(value)?;
-            return dst_t.from_kelvin(k);
+            return dst_t.from_kelvin(&k);
         }
-        let in_si = value.checked_mul(self.scale).ok_or(CalcError::Overflow)?;
+        let in_si = value.checked_mul(&self.scale)?;
         if target.scale.is_zero() {
             return Err(CalcError::DivisionByZero);
         }
-        in_si.checked_div(target.scale).ok_or(CalcError::Overflow)
+        in_si.checked_div(&target.scale)
     }
 
     /// Combine two units via multiplication (`invert_rhs = false`) or division (`invert_rhs = true`),
@@ -260,7 +247,7 @@ impl UnitExpr {
         &self,
         rhs: &Self,
         invert_rhs: bool,
-    ) -> Result<(Decimal, Decimal, Self), CalcError> {
+    ) -> Result<(Number, Number, Self), CalcError> {
         let new_dim = if invert_rhs {
             self.dim.checked_sub(rhs.dim)?
         } else {
@@ -269,21 +256,16 @@ impl UnitExpr {
 
         if new_dim.is_zero() {
             let (num, den) = if invert_rhs {
-                (self.scale, rhs.scale)
+                (self.scale.clone(), rhs.scale.clone())
             } else {
-                (
-                    self.scale
-                        .checked_mul(rhs.scale)
-                        .ok_or(CalcError::Overflow)?,
-                    Decimal::ONE,
-                )
+                (self.scale.checked_mul(&rhs.scale)?, Number::one())
             };
             return Ok((
                 num,
                 den,
                 Self {
                     dim: Dimension::ZERO,
-                    scale: Decimal::ONE,
+                    scale: Number::one(),
                     temp_scale: None,
                     terms: Vec::new(),
                 },
@@ -291,8 +273,8 @@ impl UnitExpr {
         }
 
         let mut terms = self.terms.clone();
-        let mut num_factor = Decimal::ONE;
-        let mut den_factor = Decimal::ONE;
+        let mut num_factor = Number::one();
+        let mut den_factor = Number::one();
 
         for rterm in &rhs.terms {
             let signed_exp = if invert_rhs {
@@ -304,15 +286,15 @@ impl UnitExpr {
             if let Some(existing) = terms.iter_mut().find(|t| t.base_dim == rterm.base_dim) {
                 // Convert rterm into existing's scale before adding exponents,
                 // keeping numerator and denominator separate to avoid premature rounding.
-                let abs_exp = i32::from(signed_exp.unsigned_abs());
-                let r_pow = decimal_powu(rterm.base_scale, abs_exp as u32)?;
-                let e_pow = decimal_powu(existing.base_scale, abs_exp as u32)?;
+                let abs_exp = i64::from(signed_exp.unsigned_abs());
+                let r_pow = rterm.base_scale.powi(abs_exp)?;
+                let e_pow = existing.base_scale.powi(abs_exp)?;
                 if signed_exp > 0 {
-                    num_factor = num_factor.checked_mul(r_pow).ok_or(CalcError::Overflow)?;
-                    den_factor = den_factor.checked_mul(e_pow).ok_or(CalcError::Overflow)?;
+                    num_factor = num_factor.checked_mul(&r_pow)?;
+                    den_factor = den_factor.checked_mul(&e_pow)?;
                 } else if signed_exp < 0 {
-                    num_factor = num_factor.checked_mul(e_pow).ok_or(CalcError::Overflow)?;
-                    den_factor = den_factor.checked_mul(r_pow).ok_or(CalcError::Overflow)?;
+                    num_factor = num_factor.checked_mul(&e_pow)?;
+                    den_factor = den_factor.checked_mul(&r_pow)?;
                 }
                 existing.exp = existing
                     .exp
@@ -323,7 +305,7 @@ impl UnitExpr {
                     symbol: rterm.symbol.clone(),
                     exp: signed_exp,
                     base_dim: rterm.base_dim,
-                    base_scale: rterm.base_scale,
+                    base_scale: rterm.base_scale.clone(),
                 });
             }
         }
@@ -348,7 +330,7 @@ impl UnitExpr {
         if new_dim.is_zero() {
             return Ok(Self {
                 dim: Dimension::ZERO,
-                scale: Decimal::ONE,
+                scale: Number::one(),
                 temp_scale: None,
                 terms: Vec::new(),
             });
@@ -361,7 +343,7 @@ impl UnitExpr {
                     symbol: t.symbol.clone(),
                     exp: e,
                     base_dim: t.base_dim,
-                    base_scale: t.base_scale,
+                    base_scale: t.base_scale.clone(),
                 });
             }
         }
@@ -374,7 +356,7 @@ impl UnitExpr {
         })
     }
 
-    pub fn sqrt(&self) -> Result<(Decimal, Self), CalcError> {
+    pub fn sqrt(&self) -> Result<(Number, Self), CalcError> {
         let new_dim = self.dim.div_exact(2).ok_or_else(|| {
             CalcError::InvalidOperation(format!(
                 "cannot take square root of unit with odd dimension exponents ({})",
@@ -390,12 +372,12 @@ impl UnitExpr {
                     symbol: t.symbol.clone(),
                     exp: t.exp / 2,
                     base_dim: t.base_dim,
-                    base_scale: t.base_scale,
+                    base_scale: t.base_scale.clone(),
                 })
                 .collect();
             let new_scale = compute_terms_scale(&terms)?;
             return Ok((
-                Decimal::ONE,
+                Number::one(),
                 Self {
                     dim: new_dim,
                     scale: new_scale,
@@ -405,14 +387,14 @@ impl UnitExpr {
             ));
         }
 
-        // Otherwise convert to SI base units first using full Decimal precision.
-        let sqrt_scale = self.scale.sqrt().ok_or(CalcError::Overflow)?;
+        // Otherwise convert to SI base units first using full precision.
+        let sqrt_scale = self.scale.sqrt()?;
         Ok((sqrt_scale, Self::from_si_base(new_dim)))
     }
 
     /// Canonicalize a quantity `(value, self)` into a named SI derived unit (with an appropriate
     /// SI prefix) when one exists for `self.dim`, otherwise into SI base units.
-    pub fn simplify_quantity(&self, value: Decimal) -> Result<(Decimal, Self), CalcError> {
+    pub fn simplify_quantity(&self, value: &Number) -> Result<(Number, Self), CalcError> {
         if let Some(ts) = self.temp_scale {
             // Pure temperatures convert to Kelvin when simplified through this helper.
             let k = ts.to_kelvin(value)?;
@@ -420,19 +402,19 @@ impl UnitExpr {
             return Ok((k, target));
         }
 
-        let in_si = value.checked_mul(self.scale).ok_or(CalcError::Overflow)?;
+        let in_si = value.checked_mul(&self.scale)?;
 
         if let Some((canonical_symbol, dim, allow_si_prefix)) =
             registry::canonical_si_unit(self.dim)
         {
             if allow_si_prefix && !in_si.is_zero() {
-                let (scaled_val, prefix, prefix_scale) = choose_si_prefix(in_si);
+                let (scaled_val, prefix, prefix_scale) = choose_si_prefix(&in_si)?;
                 let sym = format!("{prefix}{canonical_symbol}");
                 return Ok((
                     scaled_val,
                     Self {
                         dim,
-                        scale: prefix_scale,
+                        scale: prefix_scale.clone(),
                         temp_scale: None,
                         terms: vec![UnitTerm {
                             symbol: sym,
@@ -447,13 +429,13 @@ impl UnitExpr {
                 in_si,
                 Self {
                     dim,
-                    scale: Decimal::ONE,
+                    scale: Number::one(),
                     temp_scale: None,
                     terms: vec![UnitTerm {
                         symbol: canonical_symbol.to_string(),
                         exp: 1,
                         base_dim: dim,
-                        base_scale: Decimal::ONE,
+                        base_scale: Number::one(),
                     }],
                 },
             ));
@@ -510,57 +492,33 @@ impl fmt::Display for UnitExpr {
     }
 }
 
-fn compute_terms_scale(terms: &[UnitTerm]) -> Result<Decimal, CalcError> {
-    let mut scale = Decimal::ONE;
+fn compute_terms_scale(terms: &[UnitTerm]) -> Result<Number, CalcError> {
+    let mut scale = Number::one();
     for t in terms {
-        let factor = decimal_powi(t.base_scale, t.exp)?;
-        scale = scale.checked_mul(factor).ok_or(CalcError::Overflow)?;
+        let factor = t.base_scale.powi(i64::from(t.exp))?;
+        scale = scale.checked_mul(&factor)?;
     }
     Ok(scale)
 }
 
-fn decimal_powu(base: Decimal, exp: u32) -> Result<Decimal, CalcError> {
-    let mut acc = Decimal::ONE;
-    for _ in 0..exp {
-        acc = acc.checked_mul(base).ok_or(CalcError::Overflow)?;
-    }
-    Ok(acc)
-}
-
-pub fn decimal_powi(base: Decimal, exp: i8) -> Result<Decimal, CalcError> {
-    if exp == 0 {
-        return Ok(Decimal::ONE);
-    }
-    let acc = decimal_powu(base, u32::from(exp.unsigned_abs()))?;
-    if exp < 0 {
-        if acc.is_zero() {
-            return Err(CalcError::DivisionByZero);
-        }
-        Decimal::ONE.checked_div(acc).ok_or(CalcError::Overflow)
-    } else {
-        Ok(acc)
-    }
-}
-
-fn choose_si_prefix(val: Decimal) -> (Decimal, &'static str, Decimal) {
+fn choose_si_prefix(val: &Number) -> Result<(Number, &'static str, Number), CalcError> {
     let abs = val.abs();
-    let prefixes: [(&str, Decimal); 9] = [
-        ("T", Decimal::from(1_000_000_000_000i64)),
-        ("G", Decimal::from(1_000_000_000i64)),
-        ("M", Decimal::from(1_000_000i64)),
-        ("k", Decimal::from(1_000i64)),
-        ("", Decimal::ONE),
-        ("m", Decimal::new(1, 3)),
-        ("u", Decimal::new(1, 6)),
-        ("n", Decimal::new(1, 9)),
-        ("p", Decimal::new(1, 12)),
+    let prefixes: [(&str, Number); 9] = [
+        ("T", Number::from_i64(1_000_000_000_000)),
+        ("G", Number::from_i64(1_000_000_000)),
+        ("M", Number::from_i64(1_000_000)),
+        ("k", Number::from_i64(1_000)),
+        ("", Number::one()),
+        ("m", Number::from_ratio(1, 1_000)),
+        ("u", Number::from_ratio(1, 1_000_000)),
+        ("n", Number::from_ratio(1, 1_000_000_000)),
+        ("p", Number::from_ratio(1, 1_000_000_000_000)),
     ];
     for (prefix, scale) in prefixes {
-        if abs >= scale
-            && let Some(scaled) = val.checked_div(scale)
-        {
-            return (scaled, prefix, scale);
+        if abs.cmp_numeric(&scale) != Ordering::Less {
+            let scaled = val.checked_div(&scale)?;
+            return Ok((scaled, prefix, scale));
         }
     }
-    (val, "", Decimal::ONE)
+    Ok((val.clone(), "", Number::one()))
 }

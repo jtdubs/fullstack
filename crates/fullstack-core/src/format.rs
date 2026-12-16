@@ -1,6 +1,10 @@
-use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
+use std::cmp::Ordering;
+
+use dashu_base::UnsignedAbs;
+use dashu_int::IBig;
 use serde::{Deserialize, Serialize};
+
+use crate::number::Number;
 
 /// Display notation mode for numeric values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -71,32 +75,36 @@ impl FormatOptions {
     }
 }
 
-/// Format a `Decimal` using default raw formatting (clean decimal, auto-scientific for
+/// Number of significant decimal figures shown in `Normal`, `Scientific`, and `Engineering` modes.
+const DISPLAY_SIG_FIGS: usize = 24;
+
+/// Format a `Number` using default raw formatting (clean decimal, auto-scientific for
 /// very large/small magnitudes, no thousands separators).
-pub fn format_decimal(d: Decimal) -> String {
-    format_decimal_with(d, FormatOptions::raw())
+pub fn format_number(n: &Number) -> String {
+    format_number_with(n, FormatOptions::raw())
 }
 
-/// Format a `Decimal` according to the given `FormatOptions`.
-pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
+/// Format a `Number` according to the given `FormatOptions`.
+pub fn format_number_with(n: &Number, opts: FormatOptions) -> String {
     if opts.number_base != NumberBase::Dec
-        && d.fract().is_zero()
-        && let Some(n) = d.to_i128()
+        && let Some(i) = n.to_i128_exact()
     {
-        return format_radix(n, opts.number_base);
-    }
-
-    let mut norm = d.round_sf(24).unwrap_or(d).normalize();
-    if norm.is_zero() {
-        norm = Decimal::ZERO;
+        return format_radix(i, opts.number_base);
     }
 
     match opts.number_format {
         NumberFormat::Normal => {
-            if should_auto_sci(norm) {
-                format_sci(norm, false)
+            if n.is_zero() {
+                return "0".to_string();
+            }
+            let (neg, sig, exp) = n.to_decimal_sci(DISPLAY_SIG_FIGS);
+            if sig == "0" {
+                return "0".to_string();
+            }
+            if !(-6..12).contains(&exp) {
+                format_sci_parts(neg, &sig, exp, false)
             } else {
-                let s = norm.to_string();
+                let s = format_plain_decimal(neg, &sig, exp);
                 if opts.thousands_sep {
                     insert_thousands_sep(&s)
                 } else {
@@ -104,45 +112,94 @@ pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
                 }
             }
         }
-        NumberFormat::Fixed(dp) => {
-            let mut rounded = norm.round_dp(dp);
-            if rounded.is_zero() {
-                rounded = Decimal::ZERO;
-            }
-            let s = format!("{rounded:.prec$}", prec = dp as usize);
-            if opts.thousands_sep {
-                insert_thousands_sep(&s)
-            } else {
-                s
-            }
-        }
-        NumberFormat::Scientific => format_sci(norm, false),
-        NumberFormat::Engineering => format_sci(norm, true),
+        NumberFormat::Fixed(dp) => format_fixed(n, dp, opts.thousands_sep),
+        NumberFormat::Scientific => format_sci(n, false),
+        NumberFormat::Engineering => format_sci(n, true),
         NumberFormat::Fraction(max_denom) => {
-            format_fraction(norm, max_denom, false, opts.thousands_sep)
+            format_fraction(n, max_denom, false, opts.thousands_sep)
         }
-        NumberFormat::Mixed(max_denom) => {
-            format_fraction(norm, max_denom, true, opts.thousands_sep)
+        NumberFormat::Mixed(max_denom) => format_fraction(n, max_denom, true, opts.thousands_sep),
+    }
+}
+
+fn format_fixed(n: &Number, dp: u32, thousands_sep: bool) -> String {
+    if let Some(exp) = n.log10_floor()
+        && exp > 40
+    {
+        return format_sci(n, false);
+    }
+
+    let factor = Number::from_i64(10)
+        .powi(i64::from(dp))
+        .unwrap_or_else(|_| Number::one());
+    let scaled = n
+        .checked_mul(&factor)
+        .and_then(|v| v.round())
+        .unwrap_or_else(|_| Number::zero());
+
+    let Some(int_val) = scaled.to_ibig_exact() else {
+        return format_sci(n, false);
+    };
+
+    let is_neg = int_val < IBig::ZERO;
+    let digits = int_val.unsigned_abs().to_string();
+    let sign = if is_neg { "-" } else { "" };
+    let dp_usize = dp as usize;
+
+    let raw = if dp_usize == 0 {
+        format!("{sign}{digits}")
+    } else if digits.len() <= dp_usize {
+        let zeros = "0".repeat(dp_usize - digits.len());
+        format!("{sign}0.{zeros}{digits}")
+    } else {
+        let split = digits.len() - dp_usize;
+        format!("{sign}{}.{}", &digits[..split], &digits[split..])
+    };
+
+    if thousands_sep {
+        insert_thousands_sep(&raw)
+    } else {
+        raw
+    }
+}
+
+fn format_plain_decimal(neg: bool, sig: &str, exp: i64) -> String {
+    let sign = if neg { "-" } else { "" };
+    if exp < 0 {
+        let zeros = "0".repeat((-exp - 1) as usize);
+        format!("{sign}0.{zeros}{sig}")
+    } else {
+        let int_digits = (exp + 1) as usize;
+        if sig.len() <= int_digits {
+            let zeros = "0".repeat(int_digits - sig.len());
+            format!("{sign}{sig}{zeros}")
+        } else {
+            format!("{sign}{}.{}", &sig[..int_digits], &sig[int_digits..])
         }
     }
 }
 
-fn format_fraction(d: Decimal, denom_grid: u32, mixed: bool, thousands_sep: bool) -> String {
-    if d.is_zero() {
+fn format_fraction(n: &Number, denom_grid: u32, mixed: bool, thousands_sep: bool) -> String {
+    if n.is_zero() {
         return "0".to_string();
     }
-    if should_auto_sci(d) {
-        return format_sci(d, false);
+    if should_auto_sci(n) {
+        return format_sci(n, false);
     }
 
-    let neg = d.is_sign_negative();
-    let abs = d.abs();
-    let Some(mut whole) = abs.trunc().to_u128() else {
-        return format_sci(d, false);
+    let neg = n.is_negative();
+    let abs = n.abs();
+    let Ok(whole_num) = abs.floor() else {
+        return format_sci(n, false);
     };
-    let frac = abs.fract();
+    let Some(mut whole) = whole_num.to_u128_exact() else {
+        return format_sci(n, false);
+    };
+    let Ok(frac) = abs.checked_sub(&whole_num) else {
+        return format_sci(n, false);
+    };
 
-    let (mut num, mut den) = snap_divisor_grid(frac, u64::from(denom_grid.max(1)));
+    let (mut num, mut den) = snap_divisor_grid(&frac, u64::from(denom_grid.max(1)));
     if num == den {
         whole += 1;
         num = 0;
@@ -180,7 +237,7 @@ fn format_fraction(d: Decimal, denom_grid: u32, mixed: bool, thousands_sep: bool
             .checked_mul(u128::from(den))
             .and_then(|v| v.checked_add(u128::from(num)))
         else {
-            return format_sci(d, false);
+            return format_sci(n, false);
         };
         let n_str = if thousands_sep {
             insert_thousands_sep(&total_num.to_string())
@@ -193,16 +250,23 @@ fn format_fraction(d: Decimal, denom_grid: u32, mixed: bool, thousands_sep: bool
 
 /// Snap fractional part `f` in `[0, 1)` to the nearest multiple of `1 / denom` and reduce by gcd.
 /// The reduced denominator always divides `denom` (e.g. `16` -> `{1,2,4,8,16}`, `24` -> `{1,2,3,4,6,8,12,24}`).
-fn snap_divisor_grid(f: Decimal, denom: u64) -> (u64, u64) {
+fn snap_divisor_grid(f: &Number, denom: u64) -> (u64, u64) {
     if f.is_zero() || denom <= 1 {
-        return if f >= Decimal::new(5, 1) {
+        let half = Number::from_ratio(1, 2);
+        return if f.cmp_numeric(&half) != Ordering::Less {
             (1, 1)
         } else {
             (0, 1)
         };
     }
-    let scaled = (f * Decimal::from(denom)).round();
-    let num = scaled.to_u64().unwrap_or(0).min(denom);
+    let scaled = f
+        .checked_mul(&Number::from_u64(denom))
+        .and_then(|v| v.round())
+        .ok();
+    let num = scaled
+        .and_then(|v| v.to_u64_exact())
+        .unwrap_or(0)
+        .min(denom);
     if num == 0 {
         return (0, 1);
     }
@@ -222,35 +286,29 @@ fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
     a
 }
 
-fn should_auto_sci(d: Decimal) -> bool {
-    if d.is_zero() {
+fn should_auto_sci(n: &Number) -> bool {
+    let Some(exp) = n.log10_floor() else {
         return false;
-    }
-    let abs = d.abs();
-    let high = Decimal::from(1_000_000_000_000i64); // 1e12
-    let low = Decimal::new(1, 6); // 1e-6
-    abs >= high || abs < low
+    };
+    !(-6..12).contains(&exp)
 }
 
-fn format_sci(d: Decimal, engineering: bool) -> String {
-    if d.is_zero() {
+fn format_sci(n: &Number, engineering: bool) -> String {
+    if n.is_zero() {
         return "0".to_string();
     }
-    let neg = d.is_sign_negative();
-    let abs = d.abs().normalize();
+    let (neg, sig, exp) = n.to_decimal_sci(DISPLAY_SIG_FIGS);
+    if sig == "0" {
+        return "0".to_string();
+    }
+    format_sci_parts(neg, &sig, exp, engineering)
+}
 
-    // Compute base-10 exponent from normalized decimal string.
-    let s = abs.to_string();
-    let (digits, mut exp) = extract_sig_digits(&s);
-
-    // Strip trailing zeros from significant digits.
-    let trimmed = digits.trim_end_matches('0');
-    let sig = if trimmed.is_empty() { "0" } else { trimmed };
-
+fn format_sci_parts(neg: bool, sig: &str, mut exp: i64, engineering: bool) -> String {
     let mut shift = 0usize;
     if engineering {
         let rem = exp.rem_euclid(3) as usize;
-        exp -= rem as i32;
+        exp -= rem as i64;
         shift = rem;
     }
 
@@ -269,26 +327,6 @@ fn format_sci(d: Decimal, engineering: bool) -> String {
 
     let sign = if neg { "-" } else { "" };
     format!("{sign}{mantissa}e{exp}")
-}
-
-/// Given a positive non-zero decimal string (e.g. `"0.00123"` or `"45600"` or `"12.34"`),
-/// returns `(significant_digits_without_leading_zeros, base10_exponent)`.
-fn extract_sig_digits(s: &str) -> (String, i32) {
-    let mut digits = String::with_capacity(s.len());
-    let mut dot_pos: Option<usize> = None;
-
-    for ch in s.chars() {
-        if ch == '.' {
-            dot_pos = Some(digits.len());
-        } else if ch.is_ascii_digit() {
-            digits.push(ch);
-        }
-    }
-
-    let int_len = dot_pos.unwrap_or(digits.len()) as i32;
-    let first_nonzero = digits.find(|c: char| c != '0').unwrap_or(0);
-    let exp = int_len - 1 - first_nonzero as i32;
-    (digits[first_nonzero..].to_string(), exp)
 }
 
 fn insert_thousands_sep(s: &str) -> String {

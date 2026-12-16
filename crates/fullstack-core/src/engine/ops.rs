@@ -1,16 +1,13 @@
-use std::f64::consts::PI;
-
-use rust_decimal::prelude::*;
-use rust_decimal::{Decimal, MathematicalOps};
-
 use super::{AngleMode, EvalCtx, Value};
 use crate::error::CalcError;
 use crate::format::{NumberBase, NumberFormat};
 use crate::lexer::{self, Command, Token};
-use crate::units::{Dimension, UnitExpr, decimal_powi, registry};
+use crate::number::Number;
+use crate::units::{Dimension, UnitExpr, registry};
 
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EVAL_STEPS: usize = 10_000;
+const MAX_FACTORIAL_N: u64 = 10_000;
 
 pub(super) fn apply_token(ctx: &mut EvalCtx<'_>, token: Token) -> Result<(), CalcError> {
     ctx.steps += 1;
@@ -223,8 +220,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::Neg => {
             let v = pop1(stack, "neg")?;
             let out = match v {
-                Value::Scalar(n) => Value::Scalar(-n),
-                Value::Quantity(n, u) => Value::Quantity(-n, u),
+                Value::Scalar(n) => Value::Scalar(n.neg()),
+                Value::Quantity(n, u) => Value::Quantity(n.neg(), u),
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
                         "cannot negate a bare unit, identifier, or block".into(),
@@ -235,7 +232,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Inv => {
             let v = pop1(stack, "inv")?;
-            stack.push(eval_mul_div(Value::Scalar(Decimal::ONE), v, true)?);
+            stack.push(eval_mul_div(Value::Scalar(Number::one()), v, true)?);
         }
         Command::Sqrt => {
             let v = pop1(stack, "sqrt")?;
@@ -254,24 +251,12 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             };
             stack.push(out);
         }
-        Command::Sin => apply_trig(stack, ctx.angle_mode, "sin", f64::sin)?,
-        Command::Cos => apply_trig(stack, ctx.angle_mode, "cos", f64::cos)?,
-        Command::Tan => apply_trig(stack, ctx.angle_mode, "tan", f64::tan)?,
-        Command::Asin => apply_inv_trig(stack, ctx.angle_mode, "asin", |x| {
-            if !(-1.0..=1.0).contains(&x) {
-                Err(CalcError::MathDomainError("asin domain is [-1, 1]".into()))
-            } else {
-                Ok(x.asin())
-            }
-        })?,
-        Command::Acos => apply_inv_trig(stack, ctx.angle_mode, "acos", |x| {
-            if !(-1.0..=1.0).contains(&x) {
-                Err(CalcError::MathDomainError("acos domain is [-1, 1]".into()))
-            } else {
-                Ok(x.acos())
-            }
-        })?,
-        Command::Atan => apply_inv_trig(stack, ctx.angle_mode, "atan", |x| Ok(x.atan()))?,
+        Command::Sin => apply_trig(stack, ctx.angle_mode, "sin", Number::sin)?,
+        Command::Cos => apply_trig(stack, ctx.angle_mode, "cos", Number::cos)?,
+        Command::Tan => apply_trig(stack, ctx.angle_mode, "tan", Number::tan)?,
+        Command::Asin => apply_inv_trig(stack, ctx.angle_mode, "asin", Number::asin)?,
+        Command::Acos => apply_inv_trig(stack, ctx.angle_mode, "acos", Number::acos)?,
+        Command::Atan => apply_inv_trig(stack, ctx.angle_mode, "atan", Number::atan)?,
         Command::Atan2 => {
             let (y, x) = pop2(stack, "atan2")?;
             stack.push(eval_atan2(y, x, ctx.angle_mode)?);
@@ -292,34 +277,16 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let (a, b) = pop2(stack, "lcm")?;
             stack.push(eval_lcm(a, b)?);
         }
-        Command::Sinh => apply_scalar_f64(stack, "sinh", |x| Ok(x.sinh()))?,
-        Command::Cosh => apply_scalar_f64(stack, "cosh", |x| Ok(x.cosh()))?,
-        Command::Tanh => apply_scalar_f64(stack, "tanh", |x| Ok(x.tanh()))?,
-        Command::Ln => apply_scalar_f64(stack, "ln", |x| {
-            if x <= 0.0 {
-                Err(CalcError::MathDomainError("ln requires x > 0".into()))
-            } else {
-                Ok(x.ln())
-            }
-        })?,
-        Command::Log10 => apply_scalar_f64(stack, "log10", |x| {
-            if x <= 0.0 {
-                Err(CalcError::MathDomainError("log10 requires x > 0".into()))
-            } else {
-                Ok(x.log10())
-            }
-        })?,
-        Command::Log2 => apply_scalar_f64(stack, "log2", |x| {
-            if x <= 0.0 {
-                Err(CalcError::MathDomainError("log2 requires x > 0".into()))
-            } else {
-                Ok(x.log2())
-            }
-        })?,
-        Command::Exp => apply_scalar_f64(stack, "exp", |x| Ok(x.exp()))?,
-        Command::Floor => apply_rounding(stack, "floor", Decimal::floor)?,
-        Command::Ceil => apply_rounding(stack, "ceil", Decimal::ceil)?,
-        Command::Round => apply_rounding(stack, "round", Decimal::round)?,
+        Command::Sinh => apply_scalar_unary(stack, "sinh", Number::sinh)?,
+        Command::Cosh => apply_scalar_unary(stack, "cosh", Number::cosh)?,
+        Command::Tanh => apply_scalar_unary(stack, "tanh", Number::tanh)?,
+        Command::Ln => apply_scalar_unary(stack, "ln", Number::ln)?,
+        Command::Log10 => apply_scalar_unary(stack, "log10", Number::log10)?,
+        Command::Log2 => apply_scalar_unary(stack, "log2", Number::log2)?,
+        Command::Exp => apply_scalar_unary(stack, "exp", Number::exp)?,
+        Command::Floor => apply_rounding(stack, "floor", Number::floor)?,
+        Command::Ceil => apply_rounding(stack, "ceil", Number::ceil)?,
+        Command::Round => apply_rounding(stack, "round", Number::round)?,
 
         // --- Bitwise operations ---
         Command::BitAnd => apply_bitwise_bin(stack, "and", |a, b| a & b)?,
@@ -328,8 +295,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::BitNot => {
             let v = pop1(stack, "not")?;
             let a = require_int_i128(v, "not")?;
-            let dec = i128_to_decimal(!a)?;
-            stack.push(Value::Scalar(dec));
+            stack.push(Value::Scalar(Number::from_i128(!a)));
         }
         Command::Shl => apply_bitwise_shift(stack, "shl", false)?,
         Command::Shr => apply_bitwise_shift(stack, "shr", true)?,
@@ -442,13 +408,14 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(third);
         }
         Command::Depth => {
-            stack.push(Value::Scalar(Decimal::from(stack.len())));
+            stack.push(Value::Scalar(Number::from_usize(stack.len())));
         }
         Command::Pick => {
             let idx_val = pop1(stack, "pick")?;
             let level = match idx_val {
-                Value::Scalar(n) if n.fract().is_zero() && n >= Decimal::ONE => {
-                    n.to_usize().ok_or(CalcError::Overflow)?
+                Value::Scalar(n) if n.is_integer() && n.is_positive() => {
+                    let u = n.to_u64_exact().ok_or(CalcError::Overflow)?;
+                    usize::try_from(u).map_err(|_| CalcError::Overflow)?
                 }
                 _ => {
                     return Err(CalcError::InvalidOperation(
@@ -513,7 +480,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                     available: 0,
                 });
             }
-            let count = Decimal::from(stack.len());
+            let count = Number::from_usize(stack.len());
             let mut items = stack.drain(..);
             let mut acc = items.next().expect("non-empty");
             if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
@@ -529,26 +496,30 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Min => {
             let (nums, unit) = collect_compatible_values(stack, "smin", 1)?;
-            let val = nums.into_iter().min().expect("len >= 1");
+            let val = nums
+                .into_iter()
+                .min_by(Number::cmp_numeric)
+                .expect("len >= 1");
             stack.push(wrap_stat_value(val, unit));
         }
         Command::Max => {
             let (nums, unit) = collect_compatible_values(stack, "smax", 1)?;
-            let val = nums.into_iter().max().expect("len >= 1");
+            let val = nums
+                .into_iter()
+                .max_by(Number::cmp_numeric)
+                .expect("len >= 1");
             stack.push(wrap_stat_value(val, unit));
         }
         Command::Median => {
             let (mut nums, unit) = collect_compatible_values(stack, "median", 1)?;
-            nums.sort();
+            nums.sort_by(Number::cmp_numeric);
             let mid = nums.len() / 2;
             let med = if nums.len() % 2 == 1 {
-                nums[mid]
+                nums[mid].clone()
             } else {
                 nums[mid - 1]
-                    .checked_add(nums[mid])
-                    .ok_or(CalcError::Overflow)?
-                    .checked_div(Decimal::TWO)
-                    .ok_or(CalcError::Overflow)?
+                    .checked_add(&nums[mid])?
+                    .checked_div(&Number::two())?
             };
             stack.push(wrap_stat_value(med, unit));
         }
@@ -583,7 +554,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 reject_affine_temp(u, "stdev")?;
             }
             let var = compute_variance(&nums, true)?;
-            let sd = var.sqrt().ok_or(CalcError::Overflow)?;
+            let sd = var.sqrt()?;
             stack.push(wrap_stat_value(sd, unit));
         }
         Command::Pstdev => {
@@ -592,7 +563,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 reject_affine_temp(u, "pstdev")?;
             }
             let var = compute_variance(&nums, false)?;
-            let sd = var.sqrt().ok_or(CalcError::Overflow)?;
+            let sd = var.sqrt()?;
             stack.push(wrap_stat_value(sd, unit));
         }
         Command::Var => {
@@ -649,8 +620,11 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::Fix => {
             let v = pop1(stack, "fix")?;
             let dp = match v {
-                Value::Scalar(n) if n.fract().is_zero() && !n.is_sign_negative() => {
-                    let u = n.to_u32().ok_or(CalcError::Overflow)?;
+                Value::Scalar(n) if n.is_integer() && !n.is_negative() => {
+                    let u = n
+                        .to_u64_exact()
+                        .and_then(|v| u32::try_from(v).ok())
+                        .ok_or(CalcError::Overflow)?;
                     if u > 15 {
                         return Err(CalcError::InvalidOperation(
                             "`fix` precision must be between 0 and 15".into(),
@@ -769,7 +743,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             };
             let out = match lhs {
                 Value::Quantity(val, src) => {
-                    let converted = src.convert_value(val, &target)?;
+                    let converted = src.convert_value(&val, &target)?;
                     Value::Quantity(converted, target)
                 }
                 Value::Scalar(_) => {
@@ -807,7 +781,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                     if u.temp_scale.is_some() {
                         Value::Quantity(n, u)
                     } else {
-                        let (new_val, new_unit) = u.simplify_quantity(n)?;
+                        let (new_val, new_unit) = u.simplify_quantity(&n)?;
                         Value::Quantity(new_val, new_unit)
                     }
                 }
@@ -815,8 +789,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                     if u.temp_scale.is_some() {
                         Value::Unit(u)
                     } else {
-                        let (factor, new_unit) = u.simplify_quantity(Decimal::ONE)?;
-                        if factor != Decimal::ONE {
+                        let (factor, new_unit) = u.simplify_quantity(&Number::one())?;
+                        if !factor.is_one() {
                             return Err(CalcError::InvalidOperation(
                                 "cannot simplify a bare unit with a non-unitary scale factor; attach a value first"
                                     .into(),
@@ -839,7 +813,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 Value::Scalar(n) => Value::Scalar(n),
                 Value::Quantity(n, u) => {
                     let si_unit = UnitExpr::from_si_base(u.dim);
-                    let converted = u.convert_value(n, &si_unit)?;
+                    let converted = u.convert_value(&n, &si_unit)?;
                     Value::Quantity(converted, si_unit)
                 }
                 Value::Unit(u) => Value::Unit(UnitExpr::from_si_base(u.dim)),
@@ -854,31 +828,30 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
 
         // --- Constants ---
         Command::Pi => {
-            stack.push(Value::Scalar(
-                "3.1415926535897932384626433833".parse().unwrap(),
-            ));
+            stack.push(Value::Scalar(Number::pi()));
         }
         Command::EulerE => {
-            stack.push(Value::Scalar(
-                "2.7182818284590452353602874714".parse().unwrap(),
-            ));
+            stack.push(Value::Scalar(Number::e()));
         }
         Command::SpeedOfLight => {
             let m = registry::lookup("m").unwrap();
             let s = registry::lookup("s").unwrap();
             let (_, _, m_per_s) = m.combine(&s, true)?;
-            stack.push(Value::Quantity(Decimal::from(299_792_458i64), m_per_s));
+            stack.push(Value::Quantity(Number::from_i64(299_792_458), m_per_s));
         }
         Command::StdGravity => {
             let m = registry::lookup("m").unwrap();
             let s2 = registry::lookup("s").unwrap().powi(2)?;
             let (_, _, m_per_s2) = m.combine(&s2, true)?;
-            stack.push(Value::Quantity(Decimal::new(980665, 5), m_per_s2));
+            stack.push(Value::Quantity(
+                Number::from_ratio(980_665, 100_000),
+                m_per_s2,
+            ));
         }
         Command::Avogadro => {
             let mol_inv = registry::lookup("mol").unwrap().powi(-1)?;
             stack.push(Value::Quantity(
-                Decimal::from_scientific("6.02214076e23").unwrap(),
+                Number::from_static_decimal("6.02214076e23"),
                 mol_inv,
             ));
         }
@@ -887,7 +860,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let k = registry::lookup("K").unwrap();
             let (_, _, j_per_k) = j.combine(&k, true)?;
             stack.push(Value::Quantity(
-                Decimal::from_scientific("1.380649e-23").unwrap(),
+                Number::from_static_decimal("1.380649e-23"),
                 j_per_k,
             ));
         }
@@ -907,11 +880,10 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => {
             let res = if is_sub {
-                a.checked_sub(b)
+                a.checked_sub(&b)?
             } else {
-                a.checked_add(b)
-            }
-            .ok_or(CalcError::Overflow)?;
+                a.checked_add(&b)?
+            };
             Ok(Value::Scalar(res))
         }
         (Value::Quantity(a, mut ua), Value::Quantity(b, ub)) => {
@@ -929,13 +901,12 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
                     "cannot add two absolute temperatures; convert to K or strip units".into(),
                 ));
             }
-            let b_in_a = ub.convert_value(b, &ua)?;
+            let b_in_a = ub.convert_value(&b, &ua)?;
             let res = if is_sub {
-                a.checked_sub(b_in_a)
+                a.checked_sub(&b_in_a)?
             } else {
-                a.checked_add(b_in_a)
-            }
-            .ok_or(CalcError::Overflow)?;
+                a.checked_add(&b_in_a)?
+            };
             // Subtracting two absolute temperatures yields a linear temperature delta.
             if is_sub && both_absolute && any_affine {
                 ua.temp_scale = None;
@@ -976,15 +947,11 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
     let op = if is_div { "divide" } else { "multiply" };
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => {
-            if is_div && b.is_zero() {
-                return Err(CalcError::DivisionByZero);
-            }
             let res = if is_div {
-                a.checked_div(b)
+                a.checked_div(&b)?
             } else {
-                a.checked_mul(b)
-            }
-            .ok_or(CalcError::Overflow)?;
+                a.checked_mul(&b)?
+            };
             Ok(Value::Scalar(res))
         }
         // Scalar * Unit / Scalar / Unit -> attaches unit to scalar!
@@ -999,10 +966,7 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         (Value::Unit(u), Value::Scalar(b)) => {
             if is_div {
                 reject_affine_temp(&u, op)?;
-                if b.is_zero() {
-                    return Err(CalcError::DivisionByZero);
-                }
-                let val = Decimal::ONE.checked_div(b).ok_or(CalcError::Overflow)?;
+                let val = Number::one().checked_div(&b)?;
                 Ok(Value::Quantity(val, u))
             } else {
                 Ok(Value::Quantity(b, u))
@@ -1014,7 +978,7 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
             reject_affine_temp(&ub, op)?;
             let (num, den, unit) = ua.combine(&ub, is_div)?;
             if unit.dim.is_zero() {
-                let factor = scale_ratio(Decimal::ONE, num, den)?;
+                let factor = scale_ratio(&Number::one(), &num, &den)?;
                 Ok(Value::Scalar(factor))
             } else {
                 Ok(Value::Unit(unit))
@@ -1023,28 +987,21 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         // Quantity * Scalar / Quantity / Scalar
         (Value::Quantity(a, u), Value::Scalar(b)) => {
             reject_affine_temp(&u, op)?;
-            if is_div && b.is_zero() {
-                return Err(CalcError::DivisionByZero);
-            }
             let res = if is_div {
-                a.checked_div(b)
+                a.checked_div(&b)?
             } else {
-                a.checked_mul(b)
-            }
-            .ok_or(CalcError::Overflow)?;
+                a.checked_mul(&b)?
+            };
             Ok(Value::Quantity(res, u))
         }
         // Scalar * Quantity / Scalar / Quantity
         (Value::Scalar(a), Value::Quantity(b, u)) => {
             reject_affine_temp(&u, op)?;
             if is_div {
-                if b.is_zero() {
-                    return Err(CalcError::DivisionByZero);
-                }
-                let res = a.checked_div(b).ok_or(CalcError::Overflow)?;
+                let res = a.checked_div(&b)?;
                 Ok(Value::Quantity(res, u.powi(-1)?))
             } else {
-                let res = a.checked_mul(b).ok_or(CalcError::Overflow)?;
+                let res = a.checked_mul(&b)?;
                 Ok(Value::Quantity(res, u))
             }
         }
@@ -1053,7 +1010,7 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
             reject_affine_temp(&ua, op)?;
             reject_affine_temp(&ub, op)?;
             let (num, den, unit) = ua.combine(&ub, is_div)?;
-            let res = scale_ratio(a, num, den)?;
+            let res = scale_ratio(&a, &num, &den)?;
             if unit.dim.is_zero() {
                 Ok(Value::Scalar(res))
             } else {
@@ -1068,10 +1025,10 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
             }
             let (num, den, unit) = ua.combine(&ub, is_div)?;
             let res = if is_div {
-                let total_den = b.checked_mul(den).ok_or(CalcError::Overflow)?;
-                num.checked_div(total_den).ok_or(CalcError::Overflow)?
+                let total_den = b.checked_mul(&den)?;
+                num.checked_div(&total_den)?
             } else {
-                scale_ratio(b, num, den)?
+                scale_ratio(&b, &num, &den)?
             };
             if unit.dim.is_zero() {
                 Ok(Value::Scalar(res))
@@ -1088,14 +1045,12 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
             }
             let (num, den, unit) = ua.combine(&ub, is_div)?;
             let res = if is_div {
-                let total_num = a.checked_mul(num).ok_or(CalcError::Overflow)?;
-                let total_den = b.checked_mul(den).ok_or(CalcError::Overflow)?;
-                total_num
-                    .checked_div(total_den)
-                    .ok_or(CalcError::Overflow)?
+                let total_num = a.checked_mul(&num)?;
+                let total_den = b.checked_mul(&den)?;
+                total_num.checked_div(&total_den)?
             } else {
-                let raw = a.checked_mul(b).ok_or(CalcError::Overflow)?;
-                scale_ratio(raw, num, den)?
+                let raw = a.checked_mul(&b)?;
+                scale_ratio(&raw, &num, &den)?
             };
             if unit.dim.is_zero() {
                 Ok(Value::Scalar(res))
@@ -1112,20 +1067,15 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
     }
 }
 
-fn scale_ratio(val: Decimal, num: Decimal, den: Decimal) -> Result<Decimal, CalcError> {
+fn scale_ratio(val: &Number, num: &Number, den: &Number) -> Result<Number, CalcError> {
     if den.is_zero() {
         return Err(CalcError::DivisionByZero);
     }
-    if let Some(prod) = val.checked_mul(num) {
-        prod.checked_div(den).ok_or(CalcError::Overflow)
-    } else {
-        let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
-        val.checked_mul(ratio).ok_or(CalcError::Overflow)
-    }
+    val.checked_mul(num)?.checked_div(den)
 }
 
 fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
-    let exp_dec = match rhs {
+    let exp_num = match rhs {
         Value::Scalar(n) => n,
         _ => {
             return Err(CalcError::InvalidOperation(
@@ -1135,35 +1085,21 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     };
 
     match lhs {
-        Value::Scalar(base) => {
-            if exp_dec.fract().is_zero()
-                && let Some(ei) = exp_dec.to_i8()
-            {
-                return Ok(Value::Scalar(decimal_powi(base, ei)?));
-            }
-            let b = base.to_f64().ok_or(CalcError::Overflow)?;
-            let e = exp_dec.to_f64().ok_or(CalcError::Overflow)?;
-            let res = b.powf(e);
-            if !res.is_finite() {
-                return Err(CalcError::MathDomainError("invalid power result".into()));
-            }
-            let dec = Decimal::from_f64(res).ok_or(CalcError::Overflow)?;
-            Ok(Value::Scalar(dec))
-        }
+        Value::Scalar(base) => Ok(Value::Scalar(base.pow(&exp_num)?)),
         Value::Unit(u) => {
             reject_affine_temp(&u, "exponentiate")?;
-            let ei = require_int_exp(exp_dec)?;
+            let ei = require_int_exp(&exp_num)?;
             let unit = u.powi(ei)?;
             if unit.dim.is_zero() {
-                Ok(Value::Scalar(Decimal::ONE))
+                Ok(Value::Scalar(Number::one()))
             } else {
                 Ok(Value::Unit(unit))
             }
         }
         Value::Quantity(val, u) => {
             reject_affine_temp(&u, "exponentiate")?;
-            let ei = require_int_exp(exp_dec)?;
-            let new_val = decimal_powi(val, ei)?;
+            let ei = require_int_exp(&exp_num)?;
+            let new_val = val.powi(i64::from(ei))?;
             let unit = u.powi(ei)?;
             if unit.dim.is_zero() {
                 Ok(Value::Scalar(new_val))
@@ -1177,24 +1113,20 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     }
 }
 
-fn require_int_exp(exp: Decimal) -> Result<i8, CalcError> {
-    if !exp.fract().is_zero() {
+fn require_int_exp(exp: &Number) -> Result<i8, CalcError> {
+    if !exp.is_integer() {
         return Err(CalcError::InvalidOperation(
             "unit exponents must be integers".into(),
         ));
     }
-    exp.to_i8().ok_or(CalcError::Overflow)
+    exp.to_i64_exact()
+        .and_then(|v| i8::try_from(v).ok())
+        .ok_or(CalcError::Overflow)
 }
 
 fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     match (lhs, rhs) {
-        (Value::Scalar(a), Value::Scalar(b)) => {
-            if b.is_zero() {
-                return Err(CalcError::DivisionByZero);
-            }
-            let res = a.checked_rem(b).ok_or(CalcError::Overflow)?;
-            Ok(Value::Scalar(res))
-        }
+        (Value::Scalar(a), Value::Scalar(b)) => Ok(Value::Scalar(a.checked_rem(&b)?)),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
             if ua.dim != ub.dim {
                 return Err(CalcError::DimensionMismatch {
@@ -1205,11 +1137,8 @@ fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
             }
             reject_affine_temp(&ua, "modulo")?;
             reject_affine_temp(&ub, "modulo")?;
-            let b_in_a = ub.convert_value(b, &ua)?;
-            if b_in_a.is_zero() {
-                return Err(CalcError::DivisionByZero);
-            }
-            let res = a.checked_rem(b_in_a).ok_or(CalcError::Overflow)?;
+            let b_in_a = ub.convert_value(&b, &ua)?;
+            let res = a.checked_rem(&b_in_a)?;
             Ok(Value::Quantity(res, ua))
         }
         _ => Err(CalcError::InvalidOperation(
@@ -1220,28 +1149,16 @@ fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
 
 fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
     match v {
-        Value::Scalar(n) => {
-            if n.is_sign_negative() {
-                return Err(CalcError::MathDomainError("sqrt of negative number".into()));
-            }
-            let r = n.sqrt().ok_or(CalcError::Overflow)?;
-            Ok(Value::Scalar(r))
-        }
+        Value::Scalar(n) => Ok(Value::Scalar(n.sqrt()?)),
         Value::Quantity(n, u) => {
-            if n.is_sign_negative() {
-                return Err(CalcError::MathDomainError("sqrt of negative number".into()));
-            }
+            let root_n = n.sqrt()?;
             let (scale_adj, new_u) = u.sqrt()?;
-            let r = n
-                .sqrt()
-                .ok_or(CalcError::Overflow)?
-                .checked_mul(scale_adj)
-                .ok_or(CalcError::Overflow)?;
+            let r = root_n.checked_mul(&scale_adj)?;
             Ok(Value::Quantity(r, new_u))
         }
         Value::Unit(u) => {
             let (scale_adj, new_u) = u.sqrt()?;
-            if scale_adj != Decimal::ONE {
+            if !scale_adj.is_one() {
                 return Err(CalcError::InvalidOperation(
                     "cannot take sqrt of a bare unit with a non-unitary scale factor; attach a value first"
                         .into(),
@@ -1255,26 +1172,53 @@ fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
     }
 }
 
+/// Snap tiny trig/inverse-trig residual noise (e.g. `sin(pi) ≈ 1e-77`) to exact 0.
+fn snap_trig_zero(n: Number) -> Number {
+    if matches!(n, Number::Approx(_))
+        && let Some(exp) = n.log10_floor()
+        && exp < -70
+    {
+        return Number::zero();
+    }
+    n
+}
+
+fn to_radians(n: &Number, angle_mode: AngleMode) -> Result<Number, CalcError> {
+    match angle_mode {
+        AngleMode::Radians => Ok(n.clone()),
+        AngleMode::Degrees => n
+            .checked_mul(&Number::pi())?
+            .checked_div(&Number::from_i64(180)),
+        AngleMode::Gradians => n
+            .checked_mul(&Number::pi())?
+            .checked_div(&Number::from_i64(200)),
+    }
+}
+
+fn from_radians(rad: &Number, angle_mode: AngleMode) -> Result<Number, CalcError> {
+    match angle_mode {
+        AngleMode::Radians => Ok(rad.clone()),
+        AngleMode::Degrees => rad
+            .checked_mul(&Number::from_i64(180))?
+            .checked_div(&Number::pi()),
+        AngleMode::Gradians => rad
+            .checked_mul(&Number::from_i64(200))?
+            .checked_div(&Number::pi()),
+    }
+}
+
 fn apply_trig(
     stack: &mut Vec<Value>,
     angle_mode: AngleMode,
     op: &str,
-    f: fn(f64) -> f64,
+    f: fn(&Number) -> Result<Number, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
     let rad = match v {
-        Value::Scalar(n) => {
-            let x = n.to_f64().ok_or(CalcError::Overflow)?;
-            match angle_mode {
-                AngleMode::Radians => x,
-                AngleMode::Degrees => x.to_radians(),
-                AngleMode::Gradians => x * PI / 200.0,
-            }
-        }
+        Value::Scalar(n) => to_radians(&n, angle_mode)?,
         Value::Quantity(n, u) if u.dim == Dimension::ANGLE => {
             let rad_unit = UnitExpr::from_si_base(Dimension::ANGLE);
-            let converted = u.convert_value(n, &rad_unit)?;
-            converted.to_f64().ok_or(CalcError::Overflow)?
+            u.convert_value(&n, &rad_unit)?
         }
         _ => {
             return Err(CalcError::InvalidOperation(format!(
@@ -1282,16 +1226,8 @@ fn apply_trig(
             )));
         }
     };
-    let res = f(rad);
-    if !res.is_finite() {
-        return Err(CalcError::MathDomainError(format!(
-            "{op} result not finite"
-        )));
-    }
-    // Snap tiny trig noise (e.g. sin(pi) = 1.22e-16) to clean 0.
-    let snapped = if res.abs() < 1e-14 { 0.0 } else { res };
-    let dec = Decimal::from_f64(snapped).ok_or(CalcError::Overflow)?;
-    stack.push(Value::Scalar(dec));
+    let res = snap_trig_zero(f(&rad)?);
+    stack.push(Value::Scalar(res));
     Ok(())
 }
 
@@ -1299,7 +1235,7 @@ fn apply_inv_trig(
     stack: &mut Vec<Value>,
     angle_mode: AngleMode,
     op: &str,
-    f: impl FnOnce(f64) -> Result<f64, CalcError>,
+    f: fn(&Number) -> Result<Number, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
     let n = match v {
@@ -1310,30 +1246,15 @@ fn apply_inv_trig(
             )));
         }
     };
-    let x = n.to_f64().ok_or(CalcError::Overflow)?;
-    let rad = f(x)?;
-    if !rad.is_finite() {
-        return Err(CalcError::MathDomainError(format!(
-            "{op} result not finite"
-        )));
-    }
-    let out = match angle_mode {
-        AngleMode::Radians => rad,
-        AngleMode::Degrees => rad.to_degrees(),
-        AngleMode::Gradians => rad * 200.0 / PI,
-    };
-    let snapped = if out.abs() < 1e-14 { 0.0 } else { out };
-    let dec = Decimal::from_f64(snapped).ok_or(CalcError::Overflow)?;
-    stack.push(Value::Scalar(dec));
+    let rad = f(&n)?;
+    let out = snap_trig_zero(from_radians(&rad, angle_mode)?);
+    stack.push(Value::Scalar(out));
     Ok(())
 }
 
 fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcError> {
-    let (yf, xf) = match (y, x) {
-        (Value::Scalar(a), Value::Scalar(b)) => (
-            a.to_f64().ok_or(CalcError::Overflow)?,
-            b.to_f64().ok_or(CalcError::Overflow)?,
-        ),
+    let (yn, xn) = match (y, x) {
+        (Value::Scalar(a), Value::Scalar(b)) => (a, b),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
             if ua.dim != ub.dim {
                 return Err(CalcError::DimensionMismatch {
@@ -1344,11 +1265,8 @@ fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcEr
             }
             reject_affine_temp(&ua, "atan2")?;
             reject_affine_temp(&ub, "atan2")?;
-            let b_in_a = ub.convert_value(b, &ua)?;
-            (
-                a.to_f64().ok_or(CalcError::Overflow)?,
-                b_in_a.to_f64().ok_or(CalcError::Overflow)?,
-            )
+            let b_in_a = ub.convert_value(&b, &ua)?;
+            (a, b_in_a)
         }
         _ => {
             return Err(CalcError::InvalidOperation(
@@ -1356,32 +1274,14 @@ fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcEr
             ));
         }
     };
-    let rad = yf.atan2(xf);
-    if !rad.is_finite() {
-        return Err(CalcError::MathDomainError("atan2 result not finite".into()));
-    }
-    let out = match angle_mode {
-        AngleMode::Radians => rad,
-        AngleMode::Degrees => rad.to_degrees(),
-        AngleMode::Gradians => rad * 200.0 / PI,
-    };
-    let snapped = if out.abs() < 1e-14 { 0.0 } else { out };
-    let dec = Decimal::from_f64(snapped).ok_or(CalcError::Overflow)?;
-    Ok(Value::Scalar(dec))
+    let rad = Number::atan2(&yn, &xn)?;
+    let out = snap_trig_zero(from_radians(&rad, angle_mode)?);
+    Ok(Value::Scalar(out))
 }
 
 fn eval_hypot(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     match (lhs, rhs) {
-        (Value::Scalar(a), Value::Scalar(b)) => {
-            let af = a.to_f64().ok_or(CalcError::Overflow)?;
-            let bf = b.to_f64().ok_or(CalcError::Overflow)?;
-            let r = af.hypot(bf);
-            if !r.is_finite() {
-                return Err(CalcError::Overflow);
-            }
-            let dec = Decimal::from_f64(r).ok_or(CalcError::Overflow)?;
-            Ok(Value::Scalar(dec))
-        }
+        (Value::Scalar(a), Value::Scalar(b)) => Ok(Value::Scalar(Number::hypot(&a, &b)?)),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
             if ua.dim != ub.dim {
                 return Err(CalcError::DimensionMismatch {
@@ -1392,15 +1292,9 @@ fn eval_hypot(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
             }
             reject_affine_temp(&ua, "hypot")?;
             reject_affine_temp(&ub, "hypot")?;
-            let b_in_a = ub.convert_value(b, &ua)?;
-            let af = a.to_f64().ok_or(CalcError::Overflow)?;
-            let bf = b_in_a.to_f64().ok_or(CalcError::Overflow)?;
-            let r = af.hypot(bf);
-            if !r.is_finite() {
-                return Err(CalcError::Overflow);
-            }
-            let dec = Decimal::from_f64(r).ok_or(CalcError::Overflow)?;
-            Ok(Value::Quantity(dec, ua))
+            let b_in_a = ub.convert_value(&b, &ua)?;
+            let r = Number::hypot(&a, &b_in_a)?;
+            Ok(Value::Quantity(r, ua))
         }
         _ => Err(CalcError::InvalidOperation(
             "`hypot` requires two scalars or two dimensionally compatible quantities".into(),
@@ -1410,8 +1304,8 @@ fn eval_hypot(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
 
 fn eval_fact(v: Value) -> Result<Value, CalcError> {
     let n = match v {
-        Value::Scalar(d) if d.fract().is_zero() && !d.is_sign_negative() => {
-            d.to_u64().ok_or(CalcError::Overflow)?
+        Value::Scalar(d) if d.is_integer() && !d.is_negative() => {
+            d.to_u64_exact().ok_or(CalcError::Overflow)?
         }
         Value::Scalar(_) => {
             return Err(CalcError::MathDomainError(
@@ -1424,11 +1318,12 @@ fn eval_fact(v: Value) -> Result<Value, CalcError> {
             ));
         }
     };
-    let mut acc = Decimal::ONE;
+    if n > MAX_FACTORIAL_N {
+        return Err(CalcError::Overflow);
+    }
+    let mut acc = Number::one();
     for i in 2..=n {
-        acc = acc
-            .checked_mul(Decimal::from(i))
-            .ok_or(CalcError::Overflow)?;
+        acc = acc.checked_mul(&Number::from_u64(i))?;
     }
     Ok(Value::Scalar(acc))
 }
@@ -1437,29 +1332,18 @@ fn eval_gcd(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     let a = require_int_i128(lhs, "gcd")?.unsigned_abs();
     let b = require_int_i128(rhs, "gcd")?.unsigned_abs();
     let g = gcd_u128(a, b);
-    let dec = u128_to_decimal(g)?;
-    Ok(Value::Scalar(dec))
+    Ok(Value::Scalar(Number::from_u128(g)))
 }
 
 fn eval_lcm(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     let a = require_int_i128(lhs, "lcm")?.unsigned_abs();
     let b = require_int_i128(rhs, "lcm")?.unsigned_abs();
     if a == 0 || b == 0 {
-        return Ok(Value::Scalar(Decimal::ZERO));
+        return Ok(Value::Scalar(Number::zero()));
     }
     let g = gcd_u128(a, b);
     let res = (a / g).checked_mul(b).ok_or(CalcError::Overflow)?;
-    let dec = u128_to_decimal(res)?;
-    Ok(Value::Scalar(dec))
-}
-
-fn i128_to_decimal(v: i128) -> Result<Decimal, CalcError> {
-    Decimal::try_from_i128_with_scale(v, 0).map_err(|_| CalcError::Overflow)
-}
-
-fn u128_to_decimal(v: u128) -> Result<Decimal, CalcError> {
-    let signed = i128::try_from(v).map_err(|_| CalcError::Overflow)?;
-    i128_to_decimal(signed)
+    Ok(Value::Scalar(Number::from_u128(res)))
 }
 
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
@@ -1473,7 +1357,7 @@ fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
 
 fn require_int_i128(v: Value, op: &str) -> Result<i128, CalcError> {
     match v {
-        Value::Scalar(d) if d.fract().is_zero() => d.to_i128().ok_or(CalcError::Overflow),
+        Value::Scalar(d) if d.is_integer() => d.to_i128_exact().ok_or(CalcError::Overflow),
         _ => Err(CalcError::InvalidOperation(format!(
             "`{op}` requires integer scalar operand(s)"
         ))),
@@ -1488,8 +1372,7 @@ fn apply_bitwise_bin(
     let (lhs, rhs) = pop2(stack, op)?;
     let a = require_int_i128(lhs, op)?;
     let b = require_int_i128(rhs, op)?;
-    let dec = i128_to_decimal(f(a, b))?;
-    stack.push(Value::Scalar(dec));
+    stack.push(Value::Scalar(Number::from_i128(f(a, b))));
     Ok(())
 }
 
@@ -1501,8 +1384,7 @@ fn apply_int_transform(
     let v = pop1(stack, op)?;
     let a = require_int_i128(v, op)?;
     let res = f(a)?;
-    let dec = i128_to_decimal(res)?;
-    stack.push(Value::Scalar(dec));
+    stack.push(Value::Scalar(Number::from_i128(res)));
     Ok(())
 }
 
@@ -1510,7 +1392,7 @@ fn collect_compatible_values(
     stack: &mut Vec<Value>,
     op: &'static str,
     min_items: usize,
-) -> Result<(Vec<Decimal>, Option<UnitExpr>), CalcError> {
+) -> Result<(Vec<Number>, Option<UnitExpr>), CalcError> {
     if stack.len() < min_items {
         return Err(CalcError::StackUnderflow {
             op: op.to_string(),
@@ -1556,7 +1438,7 @@ fn collect_compatible_values(
                                 rhs: u.dim,
                             });
                         }
-                        nums.push(u.convert_value(v, &u0)?);
+                        nums.push(u.convert_value(&v, &u0)?);
                     }
                     Value::Scalar(_) => {
                         return Err(CalcError::DimensionMismatch {
@@ -1580,41 +1462,42 @@ fn collect_compatible_values(
     }
 }
 
-fn wrap_stat_value(val: Decimal, unit: Option<UnitExpr>) -> Value {
+fn wrap_stat_value(val: Number, unit: Option<UnitExpr>) -> Value {
     match unit {
         Some(u) => Value::Quantity(val, u),
         None => Value::Scalar(val),
     }
 }
 
-fn compute_variance(nums: &[Decimal], sample: bool) -> Result<Decimal, CalcError> {
-    let count = Decimal::from(nums.len());
-    let mut sum = Decimal::ZERO;
-    for &x in nums {
-        sum = sum.checked_add(x).ok_or(CalcError::Overflow)?;
+fn compute_variance(nums: &[Number], sample: bool) -> Result<Number, CalcError> {
+    let count = Number::from_usize(nums.len());
+    let mut sum = Number::zero();
+    for x in nums {
+        sum = sum.checked_add(x)?;
     }
-    let mean = sum.checked_div(count).ok_or(CalcError::Overflow)?;
-    let mut sq_sum = Decimal::ZERO;
-    for &x in nums {
-        let diff = x.checked_sub(mean).ok_or(CalcError::Overflow)?;
-        let sq = diff.checked_mul(diff).ok_or(CalcError::Overflow)?;
-        sq_sum = sq_sum.checked_add(sq).ok_or(CalcError::Overflow)?;
+    let mean = sum.checked_div(&count)?;
+    let mut sq_sum = Number::zero();
+    for x in nums {
+        let diff = x.checked_sub(&mean)?;
+        let sq = diff.checked_mul(&diff)?;
+        sq_sum = sq_sum.checked_add(&sq)?;
     }
     let denom = if sample {
-        Decimal::from(nums.len() - 1)
+        Number::from_usize(nums.len() - 1)
     } else {
         count
     };
-    sq_sum.checked_div(denom).ok_or(CalcError::Overflow)
+    sq_sum.checked_div(&denom)
 }
 
 fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Result<(), CalcError> {
     let (lhs, rhs) = pop2(stack, op)?;
     let a = require_int_i128(lhs, op)?;
     let shift = match rhs {
-        Value::Scalar(d) if d.fract().is_zero() && !d.is_sign_negative() => {
-            d.to_u32().ok_or(CalcError::Overflow)?
-        }
+        Value::Scalar(d) if d.is_integer() && !d.is_negative() => d
+            .to_u64_exact()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(CalcError::Overflow)?,
         _ => {
             return Err(CalcError::InvalidOperation(format!(
                 "`{op}` requires a non-negative integer shift count"
@@ -1639,15 +1522,14 @@ fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Resu
         }
         shifted
     };
-    let dec = i128_to_decimal(res)?;
-    stack.push(Value::Scalar(dec));
+    stack.push(Value::Scalar(Number::from_i128(res)));
     Ok(())
 }
 
-fn apply_scalar_f64(
+fn apply_scalar_unary(
     stack: &mut Vec<Value>,
     op: &str,
-    f: impl FnOnce(f64) -> Result<f64, CalcError>,
+    f: fn(&Number) -> Result<Number, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
     let n = match v {
@@ -1658,27 +1540,20 @@ fn apply_scalar_f64(
             )));
         }
     };
-    let x = n.to_f64().ok_or(CalcError::Overflow)?;
-    let res = f(x)?;
-    if !res.is_finite() {
-        return Err(CalcError::MathDomainError(format!(
-            "{op} result not finite"
-        )));
-    }
-    let dec = Decimal::from_f64(res).ok_or(CalcError::Overflow)?;
-    stack.push(Value::Scalar(dec));
+    let res = f(&n)?;
+    stack.push(Value::Scalar(res));
     Ok(())
 }
 
 fn apply_rounding(
     stack: &mut Vec<Value>,
     op: &str,
-    f: fn(&Decimal) -> Decimal,
+    f: fn(&Number) -> Result<Number, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
     let out = match v {
-        Value::Scalar(n) => Value::Scalar(f(&n)),
-        Value::Quantity(n, u) => Value::Quantity(f(&n), u),
+        Value::Scalar(n) => Value::Scalar(f(&n)?),
+        Value::Quantity(n, u) => Value::Quantity(f(&n)?, u),
         Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
             return Err(CalcError::InvalidOperation(format!(
                 "cannot `{op}` a bare Unit, identifier, or block"
@@ -1692,8 +1567,11 @@ fn apply_rounding(
 fn pop_frac_denom(stack: &mut Vec<Value>, op: &str) -> Result<u32, CalcError> {
     let v = pop1(stack, op)?;
     match v {
-        Value::Scalar(n) if n.fract().is_zero() && !n.is_sign_negative() => {
-            let d = n.to_u32().ok_or(CalcError::Overflow)?;
+        Value::Scalar(n) if n.is_integer() && !n.is_negative() => {
+            let d = n
+                .to_u64_exact()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or(CalcError::Overflow)?;
             if !(2..=100_000).contains(&d) {
                 return Err(CalcError::InvalidOperation(format!(
                     "`{op}` max denominator must be between 2 and 100000"

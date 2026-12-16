@@ -1,9 +1,7 @@
 use fullstack_core::{
-    AngleMode, CalcError, Calculator, FormatOptions, NumberBase, NumberFormat, Value,
+    AngleMode, CalcError, Calculator, FormatOptions, Number, NumberBase, NumberFormat, Value,
 };
 use proptest::prelude::*;
-use rust_decimal::Decimal;
-use rust_decimal::prelude::*;
 
 fn eval_top(lines: &[&str]) -> String {
     let mut calc = Calculator::new();
@@ -399,7 +397,11 @@ fn additional_math_functions() {
         fcalc.eval_line("1.5 !"),
         Err(CalcError::MathDomainError(_))
     ));
-    assert!(matches!(fcalc.eval_line("28 !"), Err(CalcError::Overflow)));
+    assert_eq!(eval_top(&["28 !"]), "3.04888344611713860501504e29");
+    assert!(matches!(
+        fcalc.eval_line("10001 !"),
+        Err(CalcError::Overflow)
+    ));
 
     // gcd & lcm
     assert_eq!(eval_top(&["48 18 gcd"]), "6");
@@ -448,7 +450,7 @@ fn calculator_state_export_and_restore() {
     assert_eq!(restored.stack().len(), 1);
     assert_eq!(
         restored.vars().get("answer"),
-        Some(&Value::Scalar(Decimal::from(42)))
+        Some(&Value::Scalar(Number::from_i64(42)))
     );
 }
 
@@ -722,8 +724,7 @@ proptest! {
         calc.eval_line(&line).unwrap();
         if let Some(Value::Quantity(res, u)) = calc.top() {
             assert_eq!(u.to_string(), "ft");
-            let diff = (*res - Decimal::from(val)).abs();
-            prop_assert!(diff < Decimal::new(1, 10), "roundtrip drift: {diff}");
+            prop_assert_eq!(res, &Number::from_i64(val));
         } else {
             prop_assert!(false, "expected Quantity");
         }
@@ -764,8 +765,7 @@ proptest! {
         calc.eval_line(&format!("{a}m {b}s * {b}s /")).unwrap();
         if let Some(Value::Quantity(res, u)) = calc.top() {
             prop_assert_eq!(u.to_string(), "m");
-            let diff = (*res - Decimal::from(a)).abs();
-            prop_assert!(diff < Decimal::new(1, 10), "drift: {diff}");
+            prop_assert_eq!(res, &Number::from_i64(a));
         } else {
             prop_assert!(false, "expected Quantity");
         }
@@ -894,7 +894,7 @@ fn programmer_functions_and_unit_non_collision() {
     assert_eq!(eval_top(&["-1 u32"]), "4294967295");
     let mut calc = Calculator::new();
     calc.eval_line("-1 u64").unwrap();
-    assert_eq!(calc.top(), Some(&Value::Scalar(Decimal::from(u64::MAX))));
+    assert_eq!(calc.top(), Some(&Value::Scalar(Number::from_u64(u64::MAX))));
     calc.eval_line("hex").unwrap();
     assert_eq!(
         calc.format_value(calc.top().unwrap()).0,
@@ -937,7 +937,7 @@ fn programmer_functions_and_unit_non_collision() {
     calc.eval_line("clear 0x0102030405060708 bswap64").unwrap();
     assert_eq!(
         calc.top(),
-        Some(&Value::Scalar(Decimal::from(0x0807_0605_0403_0201u64)))
+        Some(&Value::Scalar(Number::from_u64(0x0807_0605_0403_0201u64)))
     );
 
     // Mask & pow2 helpers.
@@ -945,7 +945,10 @@ fn programmer_functions_and_unit_non_collision() {
     assert_eq!(eval_top(&["8 mask"]), "255");
     assert_eq!(eval_top(&["32 mask"]), "4294967295");
     calc.eval_line("clear 96 mask").unwrap();
-    assert_eq!(calc.top(), Some(&Value::Scalar(Decimal::MAX)));
+    assert_eq!(
+        calc.top(),
+        Some(&Value::Scalar(Number::from_u128((1u128 << 96) - 1)))
+    );
     assert_eq!(eval_top(&["0 pow2"]), "1");
     assert_eq!(eval_top(&["5 pow2"]), "32");
     assert_eq!(eval_top(&["16 pow2"]), "65536");
@@ -1173,4 +1176,95 @@ fn fraction_and_mixed_display_modes() {
         calc.eval_line("2.5 frac"),
         Err(CalcError::InvalidOperation(_))
     ));
+}
+
+#[test]
+fn exact_rational_identities_and_unit_conversions() {
+    let mut calc = Calculator::new();
+    calc.eval_line("1 3 / 3 *").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Number::one())));
+
+    calc.eval_line("clear 0.1 0.2 +").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Number::from_ratio(3, 10))));
+
+    // Perfect rational square roots stay exact.
+    calc.eval_line("clear 9 4 / sqrt").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Number::from_ratio(3, 2))));
+
+    // Exact rational unit conversions: 1/3 ft == 4 in.
+    calc.eval_line("clear 1 3 / ft * in to").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "4 in");
+    assert!(matches!(
+        calc.top(),
+        Some(Value::Quantity(Number::Exact(_), _))
+    ));
+
+    // Exact affine temperature round-trip: 100 degF -> degC -> degF == 100 degF.
+    calc.eval_line("clear 100degF degC to degF to").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "100 degF");
+    assert!(matches!(
+        calc.top(),
+        Some(Value::Quantity(Number::Exact(_), _))
+    ));
+
+    // Exact Pythagorean triple in hypot stays Exact.
+    calc.eval_line("clear 3 4 hypot").unwrap();
+    assert_eq!(calc.top(), Some(&Value::Scalar(Number::from_i64(5))));
+}
+
+#[test]
+fn scientific_dynamic_range_beyond_decimal_limits() {
+    // Planck's constant (~6.626e-34) no longer underflows to zero.
+    assert_eq!(eval_top(&["6.62607015e-34"]), "6.62607015e-34");
+    // Solar mass (~1.98847e30 kg) no longer overflows.
+    assert_eq!(eval_top(&["1.98847e30 kg *"]), "1.98847e30 kg");
+    // Large products and exponentials.
+    assert_eq!(eval_top(&["1e100 1e100 *"]), "1e200");
+    assert_eq!(eval_top(&["100 !"]), "9.33262154439441526816992e157");
+    let mut calc = Calculator::new();
+    calc.eval_line("70 exp").unwrap();
+    assert_approx(calc.top().unwrap(), 70.0_f64.exp(), None, 1e18);
+    // Very tiny trig argument does not get falsely snapped to 0.
+    assert_eq!(eval_top(&["1e-30 sin"]), "1e-30");
+}
+
+#[test]
+fn high_precision_transcendentals() {
+    // 256-bit precision yields clean 24-digit display without f64 artifacts.
+    assert_eq!(eval_top(&["pi 6 / sin"]), "0.5");
+    assert_eq!(eval_top(&["pi cos"]), "-1");
+    assert_eq!(eval_top(&["pi sin"]), "0");
+    assert_eq!(eval_top(&["10 exp ln"]), "10");
+    assert_eq!(eval_top(&["2 0.5 ^ 2 ^"]), "2");
+}
+
+#[test]
+fn rational_demotion_cap_prevents_blowup() {
+    let mut calc = Calculator::new();
+    // Repeatedly squaring 2/3 doubles bit length each step; after 11 squarings
+    // denominator has > 1024 bits and must auto-demote to Approx cleanly.
+    calc.eval_line("2 3 /").unwrap();
+    for _ in 0..12 {
+        calc.eval_line("dup *").unwrap();
+    }
+    assert!(matches!(calc.top(), Some(Value::Scalar(Number::Approx(_)))));
+    assert!(!calc.top().unwrap().to_string().is_empty());
+}
+
+proptest! {
+    #[test]
+    fn lossless_serde_roundtrip_exact_and_approx(
+        num in -1_000_000i64..1_000_000i64,
+        den in 1u64..1_000_000u64,
+    ) {
+        let mut calc = Calculator::new();
+        calc.eval_line(&format!("{num} {den} /")).unwrap();
+        // Also push an Approx value derived from the rational.
+        calc.eval_line(&format!("{num} {den} / sin")).unwrap();
+
+        let state = calc.export_state();
+        let json = serde_json::to_string(&state).unwrap();
+        let decoded: fullstack_core::CalculatorState = serde_json::from_str(&json).unwrap();
+        prop_assert_eq!(state, decoded);
+    }
 }

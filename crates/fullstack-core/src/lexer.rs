@@ -1,9 +1,8 @@
-use std::str::FromStr;
-
-use rust_decimal::Decimal;
+use dashu_int::{IBig, UBig};
 
 use crate::error::CalcError;
-use crate::units::{UnitExpr, decimal_powi, registry};
+use crate::number::Number;
+use crate::units::{UnitExpr, registry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -121,8 +120,8 @@ pub enum Command {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
-    Number(Decimal),
-    Quantity(Decimal, UnitExpr),
+    Number(Number),
+    Quantity(Number, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
     Block(String),
@@ -320,7 +319,7 @@ fn classify_word(word: &str) -> Result<Token, CalcError> {
         && let Some((num, den, unit)) = try_parse_compound_unit(word)?
     {
         if unit.dim.is_zero() {
-            let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
+            let ratio = num.checked_div(&den)?;
             return Ok(Token::Number(ratio));
         }
         if num != den {
@@ -502,9 +501,12 @@ fn try_parse_radix_literal(word: &str) -> Result<Option<Token>, CalcError> {
         return Ok(None);
     }
 
-    let mag = i128::from_str_radix(&cleaned, radix).map_err(|_| CalcError::Overflow)?;
-    let dec = Decimal::try_from_i128_with_scale(mag, 0).map_err(|_| CalcError::Overflow)?;
-    let val = if neg { -dec } else { dec };
+    let mag = UBig::from_str_radix(&cleaned, radix).map_err(|_| CalcError::Overflow)?;
+    let mut ib = IBig::from(mag);
+    if neg {
+        ib = -ib;
+    }
+    let val = Number::from_ibig(ib)?;
     Ok(Some(Token::Number(val)))
 }
 
@@ -515,8 +517,10 @@ fn try_parse_number_or_quantity(word: &str) -> Result<Option<Token>, CalcError> 
     let num_str = &word[..split];
     let rest = &word[split..];
 
-    let Some(val) = parse_decimal(num_str) else {
-        return Ok(None);
+    let val = match Number::parse_decimal(num_str) {
+        Ok(v) => v,
+        Err(CalcError::Overflow) => return Err(CalcError::Overflow),
+        Err(_) => return Ok(None),
     };
     if rest.is_empty() {
         return Ok(Some(Token::Number(val)));
@@ -542,11 +546,8 @@ fn try_parse_number_or_quantity(word: &str) -> Result<Option<Token>, CalcError> 
 
     let scaled = if num == den {
         val
-    } else if let Some(prod) = val.checked_mul(num) {
-        prod.checked_div(den).ok_or(CalcError::Overflow)?
     } else {
-        let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
-        val.checked_mul(ratio).ok_or(CalcError::Overflow)?
+        val.checked_mul(&num)?.checked_div(&den)?
     };
 
     if unit.dim.is_zero() {
@@ -564,7 +565,7 @@ fn has_unit_op(s: &str) -> bool {
 /// Parse a compound unit expression: `expr := factor (('*' | '/') factor)*`.
 /// Returns `Ok(None)` if the string is not a valid unit expression (e.g. contains unknown identifiers),
 /// or `Err` if a valid unit expression violates unit rules (e.g. affine temp or exponent overflow).
-fn try_parse_compound_unit(src: &str) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+fn try_parse_compound_unit(src: &str) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
     let mut parser = UnitParser::new(src);
     let Some(res) = parser.parse_expr()? else {
         return Ok(None);
@@ -576,9 +577,7 @@ fn try_parse_compound_unit(src: &str) -> Result<Option<(Decimal, Decimal, UnitEx
 }
 
 /// Parse a leading-division unit suffix like `/s`, `/min`, `/hr*m`, `/(m*s)`.
-fn try_parse_leading_div_unit(
-    src: &str,
-) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+fn try_parse_leading_div_unit(src: &str) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
     let mut parser = UnitParser::new(src);
     if !parser.eat('/') {
         return Ok(None);
@@ -632,7 +631,7 @@ impl<'a> UnitParser<'a> {
         }
     }
 
-    fn parse_expr(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    fn parse_expr(&mut self) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
         let Some((num, den, unit)) = self.parse_factor()? else {
             return Ok(None);
         };
@@ -641,10 +640,10 @@ impl<'a> UnitParser<'a> {
 
     fn parse_expr_tail(
         &mut self,
-        mut num: Decimal,
-        mut den: Decimal,
+        mut num: Number,
+        mut den: Number,
         mut unit: UnitExpr,
-    ) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    ) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
         while let Some(op) = self.peek() {
             let is_div = match op {
                 '*' => false,
@@ -668,30 +667,18 @@ impl<'a> UnitParser<'a> {
             }
             let (c_num, c_den, combined) = unit.combine(&r_unit, is_div)?;
             if is_div {
-                num = num
-                    .checked_mul(r_den)
-                    .and_then(|v| v.checked_mul(c_num))
-                    .ok_or(CalcError::Overflow)?;
-                den = den
-                    .checked_mul(r_num)
-                    .and_then(|v| v.checked_mul(c_den))
-                    .ok_or(CalcError::Overflow)?;
+                num = num.checked_mul(&r_den)?.checked_mul(&c_num)?;
+                den = den.checked_mul(&r_num)?.checked_mul(&c_den)?;
             } else {
-                num = num
-                    .checked_mul(r_num)
-                    .and_then(|v| v.checked_mul(c_num))
-                    .ok_or(CalcError::Overflow)?;
-                den = den
-                    .checked_mul(r_den)
-                    .and_then(|v| v.checked_mul(c_den))
-                    .ok_or(CalcError::Overflow)?;
+                num = num.checked_mul(&r_num)?.checked_mul(&c_num)?;
+                den = den.checked_mul(&r_den)?.checked_mul(&c_den)?;
             }
             unit = combined;
         }
         Ok(Some((num, den, unit)))
     }
 
-    fn parse_factor(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    fn parse_factor(&mut self) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
         let Some((mut num, mut den, mut unit)) = self.parse_atom()? else {
             return Ok(None);
         };
@@ -706,15 +693,15 @@ impl<'a> UnitParser<'a> {
             }
             unit = unit.powi(exp)?;
             if num != den {
-                let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
-                num = decimal_powi(ratio, exp)?;
-                den = Decimal::ONE;
+                let ratio = num.checked_div(&den)?;
+                num = ratio.powi(i64::from(exp))?;
+                den = Number::one();
             }
         }
         Ok(Some((num, den, unit)))
     }
 
-    fn parse_atom(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    fn parse_atom(&mut self) -> Result<Option<(Number, Number, UnitExpr)>, CalcError> {
         if self.eat('(') {
             let Some(inner) = self.parse_expr()? else {
                 return Ok(None);
@@ -739,7 +726,7 @@ impl<'a> UnitParser<'a> {
         let Some(unit) = registry::lookup(name) else {
             return Ok(None);
         };
-        Ok(Some((Decimal::ONE, Decimal::ONE, unit)))
+        Ok(Some((Number::one(), Number::one(), unit)))
     }
 
     fn scan_signed_i8(&mut self) -> Result<Option<i8>, CalcError> {
@@ -833,13 +820,4 @@ fn scan_number_prefix(s: &str) -> Option<usize> {
     }
 
     Some(i)
-}
-
-fn parse_decimal(s: &str) -> Option<Decimal> {
-    let cleaned: String = s.chars().filter(|&c| c != '_').collect();
-    if cleaned.contains('e') || cleaned.contains('E') {
-        Decimal::from_scientific(&cleaned).ok()
-    } else {
-        Decimal::from_str(&cleaned).ok()
-    }
 }
