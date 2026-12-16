@@ -21,7 +21,7 @@ window {
 
 defaults {
     angle "rad"          // rad, deg, grad
-    format "norm"        // norm, fix, sci, eng, frac, mixed (e.g. `format "fix" precision=2` or `format "mixed" denom=16`)
+    format "norm"        // norm, fix, sci, eng, rat, mrat, frac, mixed (e.g. `format "fix" precision=2` or `format "mixed" denom=16`)
     base "dec"           // dec, hex, bin, oct
     thousands-sep false
 }

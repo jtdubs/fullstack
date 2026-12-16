@@ -5,11 +5,16 @@
 `fullstack` is split into three crates:
 
 1. **`fullstack-core`** — 100% pure Rust library with zero GUI or IO dependencies.
+   - `number`: hybrid numeric engine combining exact arbitrary-precision rationals (`dashu-ratio`)
+     with a 256-bit floating-point fallback (`astro-float`) for irrationals, transcendentals, and
+     oversized rationals, with lossless bit-exact `serde` serialization.
    - `lexer`: tokenizes whitespace-separated commands, numbers, scientific notation, and glued
      quantity literals (`3ft`, `5.5m`).
    - `units`: dimensional analysis engine with a fixed 9-element dimension vector, programmatic SI
      and IEC binary prefixes, compound unit arithmetic, affine temperature conversions, and
      canonicalization (`simplify`, `si`).
+   - `format`: display formatting across `Normal`, `Fixed`, `Scientific`, `Engineering`,
+     divisor-grid fractions (`frac`/`mixed`), exact rationals (`rat`/`mrat`), and integer radices.
    - `engine`: `Calculator` state machine owning the `Vec<Value>` stack, variable bindings,
      undo/redo stacks, serializable `CalculatorState`, and atomic multi-token line evaluation.
    - `reference`: static searchable quick-reference catalog of commands, constants, units, and

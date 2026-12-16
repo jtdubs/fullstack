@@ -29,7 +29,8 @@
   - `20degC degF to` → `68 degF`
   - `scalar` strips units back to a bare number
   - `9.81 'g store` binds variables for bare recall (`g`) or explicit `load`
-- **Programmer & scientific modes** — `radmode`/`degmode`/`gradmode` angle modes, `dec`/`hex`/`bin`/`oct` bases with radix literals (`0xff`, `0b1010_0101`, `0o755`) and bitwise ops, plus `norm`/`fix`/`sci`/`eng` formatting.
+- **Exact rationals & 256-bit scientific math** — Finite decimals, fractions, and rational unit conversions stay exact (`1 3 / 3 *` → `1`), while transcendentals and irrationals compute at 256-bit precision across full scientific range (`6.626e-34`, `100 !`, `exp(70)`).
+- **Programmer & scientific modes** — `radmode`/`degmode`/`gradmode` angle modes, `dec`/`hex`/`bin`/`oct` bases with radix literals (`0xff`, `0b1010_0101`, `0o755`) and bitwise ops, plus `norm`/`fix`/`sci`/`eng`/`rat`/`mrat`/`frac`/`mixed` formatting.
 - **Pure core + zero-GTK CLI (`fscalc`)** — All math, lexing, unit algebra, and undo/redo history live in 100% pure Rust (`fullstack-core`), with a headless `fscalc` binary for scripts, pipes, and REPL use. Strictly offline and instant-start.
 
 ---
@@ -101,7 +102,7 @@ fscalc                                 # interactive REPL
 
   defaults {
       angle "rad"          // rad, deg, grad
-      format "norm"        // norm, fix, sci, eng (use `format "fix" precision=2`)
+      format "norm"        // norm, fix, sci, eng, rat, mrat, frac, mixed (e.g. `format "fix" precision=2`)
       base "dec"           // dec, hex, bin, oct
       thousands-sep false
   }
