@@ -70,6 +70,48 @@ RPN calculator while preserving its lightweight, offline, keyboard-first design.
 
 ---
 
+## Upcoming Phases
+
+### Phase 5: Everyday, Scientific & Programmer Completeness
+
+- **Percentage ergonomics:** Postfix percentage operations (`pct`, `pctchg`, `pcttot`) alongside
+  existing `%` modulo.
+- **Expanded math & number theory:** Inverse hyperbolic functions (`asinh`, `acosh`, `atanh`),
+  combinatorics (`nCr`/`comb`, `nPr`/`perm`), `cbrt`, `logn` (arbitrary base), binary `min`/`max`,
+  `clamp`, `sign`, `trunc`, `fract`, `rand`, and integer number theory (`isprime`, `factor`).
+- **Expanded constants & engineering units:** Grow physical and mathematical constants from 6 to
+  ~25–30 properly dimensioned values (`tau`, `phi`, `h`, `hbar`, `G`, `q_e`, `R`, `eps0`, `mu0`,
+  `sigma`, `m_e`, `m_p`, `amu`, etc.) and audit engineering units (`rpm`, `Nm`, `lm`/`lx`, `kWh`,
+  US vs. Imperial clarity).
+- **Stack manipulation & input ergonomics:** `roll` / `rolld`, `nip`, `tuck`, `2dup`, `2drop`,
+  `dropn`, `rev`, and smarter clipboard paste (thousands separators, multi-line numbers).
+- **HMS / DMS conversions:** `->hms` / `hms->` for `HH:MM:SS` and `DD°M'S"` workflows.
+- **Unobtrusive multi-base programmer readout:** Glanceable `HEX` / `DEC` / `OCT` / `BIN` view of
+  top-of-stack integers without adding clutter in `DEC` mode.
+
+### Phase 6: Financial, Numerical Blocks & Complex Numbers
+
+- **Financial / TVM toolkit:** Time-value-of-money and cash-flow calculations (`pv`, `fv`, `pmt`,
+  `nper`, `npv`, `irr`).
+- **Numerical `solve` & `integrate` on `[ ... ]` blocks:** Pure-Rust root-finding (Brent's method)
+  and adaptive numerical quadrature directly over quoted blocks with iteration caps.
+- **First-class Complex numbers:** Rectangular and polar construction/inspection (`re`, `im`,
+  `conj`, `arg`, `rect`, `polar`) with full arithmetic, trig, hyperbolic, log, and root support.
+
+### Phase 7: Vectors / Lists / Matrices (Design-First)
+
+- Dedicated design pass before implementation covering collection syntax, interaction with units and
+  complex numbers, list-scoped statistics (`sum`, `mean`, `stdev`, `median`, etc. without consuming
+  the entire stack), and whether 2D matrices are in scope.
+
+### Phase 8: Intervals & Uncertainty Propagation (Design-First)
+
+- Dedicated design pass before implementation covering interval / tolerance representation (e.g.,
+  bounds and `±` tolerance syntax), outward-rounded interval arithmetic, interaction with units and
+  dimensional analysis (e.g., component tolerances like `10kohm ± 5%`), and display formatting.
+
+---
+
 ## Explicit Non-Goals
 
 - **No touchscreen button pad**: `fullstack` is strictly keyboard-first with a minimal stack +
@@ -77,3 +119,7 @@ RPN calculator while preserving its lightweight, offline, keyboard-first design.
 - **No currency conversion or network access**: Strictly offline and instant-start.
 - **No GUI dependencies in `fullstack-core` or `fscalc`**: Core domain logic and the CLI stay
   100% pure Rust.
+- **No symbolic CAS or 2D/3D plotting**: Leave algebraic manipulation and graphing to dedicated
+  tools like Qalculate! or SymPy.
+- **No date/timezone arithmetic, live ghost previews, or block control flow**: Keep the engine and
+  UI focused, predictable, and free of visual or language bloat.
