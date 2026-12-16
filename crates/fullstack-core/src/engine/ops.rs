@@ -5,10 +5,13 @@ use std::hash::BuildHasher;
 use dashu_int::UBig;
 
 use super::{AngleMode, EvalCtx, Value};
+use crate::complex::Complex;
 use crate::error::CalcError;
+use crate::financial;
 use crate::format::{NumberBase, NumberFormat};
 use crate::lexer::{self, Command, Token};
 use crate::number::Number;
+use crate::numerical;
 use crate::units::{Dimension, UnitExpr, registry};
 
 const MAX_CALL_DEPTH: usize = 32;
@@ -25,6 +28,10 @@ pub(super) fn apply_token(ctx: &mut EvalCtx<'_>, token: Token) -> Result<(), Cal
     match token {
         Token::Number(n) => {
             ctx.stack.push(Value::Scalar(n));
+            Ok(())
+        }
+        Token::Complex(z) => {
+            ctx.stack.push(Value::from_complex(z));
             Ok(())
         }
         Token::Quantity(n, u) => {
@@ -171,6 +178,20 @@ fn saves_last_x(cmd: &Command) -> bool {
             | Command::Clamp
             | Command::ToHms
             | Command::FromHms
+            | Command::Solve
+            | Command::Integrate
+            | Command::Pv
+            | Command::Fv
+            | Command::Pmt
+            | Command::Nper
+            | Command::Npv
+            | Command::Irr
+            | Command::Re
+            | Command::Im
+            | Command::Conj
+            | Command::Arg
+            | Command::Rect
+            | Command::Polar
             | Command::BitAnd
             | Command::BitOr
             | Command::BitXor
@@ -261,6 +282,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "neg")?;
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(n.neg()),
+                Value::Complex(z) => Value::from_complex(z.neg()),
                 Value::Quantity(n, u) => Value::Quantity(n.neg(), u),
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
@@ -286,6 +308,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "abs")?;
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(n.abs()),
+                Value::Complex(z) => Value::Scalar(z.abs()?),
                 Value::Quantity(n, u) => Value::Quantity(n.abs(), u),
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
@@ -299,20 +322,42 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "sign")?;
             let out = match v {
                 Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n.signum()),
-                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot take sign of a bare unit, identifier, or block".into(),
+                        "cannot take sign of a complex number, bare unit, identifier, or block"
+                            .into(),
                     ));
                 }
             };
             stack.push(out);
         }
-        Command::Sin => apply_trig(stack, ctx.angle_mode, "sin", Number::sin)?,
-        Command::Cos => apply_trig(stack, ctx.angle_mode, "cos", Number::cos)?,
-        Command::Tan => apply_trig(stack, ctx.angle_mode, "tan", Number::tan)?,
-        Command::Asin => apply_inv_trig(stack, ctx.angle_mode, "asin", Number::asin)?,
-        Command::Acos => apply_inv_trig(stack, ctx.angle_mode, "acos", Number::acos)?,
-        Command::Atan => apply_inv_trig(stack, ctx.angle_mode, "atan", Number::atan)?,
+        Command::Sin => apply_trig(stack, ctx.angle_mode, "sin", Number::sin, Complex::sin)?,
+        Command::Cos => apply_trig(stack, ctx.angle_mode, "cos", Number::cos, Complex::cos)?,
+        Command::Tan => apply_trig(stack, ctx.angle_mode, "tan", Number::tan, Complex::tan)?,
+        Command::Asin => apply_inv_trig(
+            stack,
+            ctx.angle_mode,
+            "asin",
+            Number::asin,
+            Complex::asin,
+            true,
+        )?,
+        Command::Acos => apply_inv_trig(
+            stack,
+            ctx.angle_mode,
+            "acos",
+            Number::acos,
+            Complex::acos,
+            true,
+        )?,
+        Command::Atan => apply_inv_trig(
+            stack,
+            ctx.angle_mode,
+            "atan",
+            Number::atan,
+            Complex::atan,
+            false,
+        )?,
         Command::Atan2 => {
             let (y, x) = pop2(stack, "atan2")?;
             stack.push(eval_atan2(y, x, ctx.angle_mode)?);
@@ -352,20 +397,28 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 stack.push(Value::Scalar(Number::from_u64(p)));
             }
         }
-        Command::Sinh => apply_scalar_unary(stack, "sinh", Number::sinh)?,
-        Command::Cosh => apply_scalar_unary(stack, "cosh", Number::cosh)?,
-        Command::Tanh => apply_scalar_unary(stack, "tanh", Number::tanh)?,
-        Command::Asinh => apply_scalar_unary(stack, "asinh", Number::asinh)?,
-        Command::Acosh => apply_scalar_unary(stack, "acosh", Number::acosh)?,
-        Command::Atanh => apply_scalar_unary(stack, "atanh", Number::atanh)?,
-        Command::Ln => apply_scalar_unary(stack, "ln", Number::ln)?,
-        Command::Log10 => apply_scalar_unary(stack, "log10", Number::log10)?,
-        Command::Log2 => apply_scalar_unary(stack, "log2", Number::log2)?,
+        Command::Sinh => apply_analytic_unary(stack, "sinh", Number::sinh, Complex::sinh, false)?,
+        Command::Cosh => apply_analytic_unary(stack, "cosh", Number::cosh, Complex::cosh, false)?,
+        Command::Tanh => apply_analytic_unary(stack, "tanh", Number::tanh, Complex::tanh, false)?,
+        Command::Asinh => {
+            apply_analytic_unary(stack, "asinh", Number::asinh, Complex::asinh, false)?
+        }
+        Command::Acosh => {
+            apply_analytic_unary(stack, "acosh", Number::acosh, Complex::acosh, true)?
+        }
+        Command::Atanh => {
+            apply_analytic_unary(stack, "atanh", Number::atanh, Complex::atanh, true)?
+        }
+        Command::Ln => apply_analytic_unary(stack, "ln", Number::ln, Complex::ln, true)?,
+        Command::Log10 => {
+            apply_analytic_unary(stack, "log10", Number::log10, Complex::log10, true)?
+        }
+        Command::Log2 => apply_analytic_unary(stack, "log2", Number::log2, Complex::log2, true)?,
         Command::LogN => {
             let (x, base) = pop2(stack, "logn")?;
             stack.push(eval_logn(x, base)?);
         }
-        Command::Exp => apply_scalar_unary(stack, "exp", Number::exp)?,
+        Command::Exp => apply_analytic_unary(stack, "exp", Number::exp, Complex::exp, false)?,
         Command::Floor => apply_rounding(stack, "floor", Number::floor)?,
         Command::Ceil => apply_rounding(stack, "ceil", Number::ceil)?,
         Command::Round => apply_rounding(stack, "round", Number::round)?,
@@ -932,10 +985,9 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                     let converted = src.convert_value(&val, &target)?;
                     Value::Quantity(converted, target)
                 }
-                Value::Scalar(_) => {
+                Value::Scalar(_) | Value::Complex(_) => {
                     return Err(CalcError::InvalidOperation(
-                        "cannot convert a dimensionless scalar; attach a unit with `*` first"
-                            .into(),
+                        "cannot convert a dimensionless value; attach a unit with `*` first".into(),
                     ));
                 }
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
@@ -951,6 +1003,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "scalar")?;
             let out = match v {
                 Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n),
+                Value::Complex(z) => Value::Complex(z),
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
                         "cannot strip unit from a bare Unit, identifier, or block".into(),
@@ -963,6 +1016,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "simplify")?;
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(n),
+                Value::Complex(z) => Value::from_complex(z),
                 Value::Quantity(n, u) => {
                     if u.temp_scale.is_some() {
                         Value::Quantity(n, u)
@@ -997,6 +1051,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "si")?;
             let out = match v {
                 Value::Scalar(n) => Value::Scalar(n),
+                Value::Complex(z) => Value::from_complex(z),
                 Value::Quantity(n, u) => {
                     let si_unit = UnitExpr::from_si_base(u.dim);
                     let converted = u.convert_value(&n, &si_unit)?;
@@ -1010,6 +1065,136 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 }
             };
             stack.push(out);
+        }
+
+        // --- Numerical blocks ---
+        Command::Solve => {
+            let (a, b, body) = pop_numerical_args(stack, "solve")?;
+            let tokens = lexer::tokenize(&body)?;
+            let root =
+                numerical::brent_solve(&a, &b, |x| eval_block_scalar(ctx, &tokens, x, "solve"))?;
+            ctx.stack.push(Value::Scalar(root));
+        }
+        Command::Integrate => {
+            let (a, b, body) = pop_numerical_args(stack, "integrate")?;
+            let tokens = lexer::tokenize(&body)?;
+            let area = numerical::integrate_gk15(&a, &b, |x| {
+                eval_block_scalar(ctx, &tokens, x, "integrate")
+            })?;
+            ctx.stack.push(Value::Scalar(area));
+        }
+
+        // --- Financial / TVM ---
+        Command::Pv => {
+            let (r, n, pmt, fv) = pop4_scalars(stack, "pv")?;
+            stack.push(Value::Scalar(financial::pv(&r, &n, &pmt, &fv)?));
+        }
+        Command::Fv => {
+            let (r, n, pmt, pv) = pop4_scalars(stack, "fv")?;
+            stack.push(Value::Scalar(financial::fv(&r, &n, &pmt, &pv)?));
+        }
+        Command::Pmt => {
+            let (r, n, pv, fv) = pop4_scalars(stack, "pmt")?;
+            stack.push(Value::Scalar(financial::pmt(&r, &n, &pv, &fv)?));
+        }
+        Command::Nper => {
+            let (r, pmt, pv, fv) = pop4_scalars(stack, "nper")?;
+            stack.push(Value::Scalar(financial::nper(&r, &pmt, &pv, &fv)?));
+        }
+        Command::Npv => {
+            let rate_val = pop1(stack, "npv")?;
+            let rate = require_real_scalar(rate_val, "npv")?;
+            let cfs = drain_scalar_cash_flows(stack, "npv", 1)?;
+            stack.push(Value::Scalar(financial::npv(&rate, &cfs)?));
+        }
+        Command::Irr => {
+            let cfs = drain_scalar_cash_flows(stack, "irr", 2)?;
+            stack.push(Value::Scalar(financial::irr(&cfs)?));
+        }
+
+        // --- Complex ---
+        Command::ImagUnit => {
+            stack.push(Value::Complex(Complex::i()));
+        }
+        Command::NegImagUnit => {
+            stack.push(Value::Complex(Complex::from_imag(Number::from_i64(-1))));
+        }
+        Command::Re => {
+            let v = pop1(stack, "re")?;
+            let out = match v {
+                Value::Scalar(n) => n,
+                Value::Complex(z) => z.re,
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`re` requires a scalar or complex number".into(),
+                    ));
+                }
+            };
+            stack.push(Value::Scalar(out));
+        }
+        Command::Im => {
+            let v = pop1(stack, "im")?;
+            let out = match v {
+                Value::Scalar(_) => Number::zero(),
+                Value::Complex(z) => z.im,
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`im` requires a scalar or complex number".into(),
+                    ));
+                }
+            };
+            stack.push(Value::Scalar(out));
+        }
+        Command::Conj => {
+            let v = pop1(stack, "conj")?;
+            let out = match v {
+                Value::Scalar(n) => Value::Scalar(n),
+                Value::Complex(z) => Value::from_complex(z.conj()),
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`conj` requires a scalar or complex number".into(),
+                    ));
+                }
+            };
+            stack.push(out);
+        }
+        Command::Arg => {
+            let v = pop1(stack, "arg")?;
+            let z = match v {
+                Value::Scalar(n) => Complex::from_real(n),
+                Value::Complex(z) => z,
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`arg` requires a scalar or complex number".into(),
+                    ));
+                }
+            };
+            let rad = z.arg()?;
+            let out = snap_trig_zero(from_radians(&rad, ctx.angle_mode)?);
+            stack.push(Value::Scalar(out));
+        }
+        Command::Rect => {
+            let (re_val, im_val) = pop2(stack, "rect")?;
+            let re = require_real_scalar(re_val, "rect")?;
+            let im = require_real_scalar(im_val, "rect")?;
+            stack.push(Value::from_complex(Complex::new(re, im)));
+        }
+        Command::Polar => {
+            let (r_val, theta_val) = pop2(stack, "polar")?;
+            let r = require_real_scalar(r_val, "polar")?;
+            let rad = match theta_val {
+                Value::Scalar(n) => to_radians(&n, ctx.angle_mode)?,
+                Value::Quantity(n, u) if u.dim == Dimension::ANGLE => {
+                    let rad_unit = UnitExpr::from_si_base(Dimension::ANGLE);
+                    u.convert_value(&n, &rad_unit)?
+                }
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`polar` expects a real radius and a scalar or angle quantity".into(),
+                    ));
+                }
+            };
+            stack.push(Value::from_complex(Complex::from_polar(&r, &rad)?));
         }
 
         // --- Constants ---
@@ -1169,6 +1354,42 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
             };
             Ok(Value::Scalar(res))
         }
+        (Value::Complex(a), Value::Complex(b)) => {
+            let res = if is_sub {
+                a.checked_sub(&b)?
+            } else {
+                a.checked_add(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Complex(a), Value::Scalar(b)) => {
+            let b = Complex::from_real(b);
+            let res = if is_sub {
+                a.checked_sub(&b)?
+            } else {
+                a.checked_add(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Scalar(a), Value::Complex(b)) => {
+            let a = Complex::from_real(a);
+            let res = if is_sub {
+                a.checked_sub(&b)?
+            } else {
+                a.checked_add(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Quantity(_, u), Value::Complex(_)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: u.dim,
+            rhs: Dimension::ZERO,
+        }),
+        (Value::Complex(_), Value::Quantity(_, u)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: Dimension::ZERO,
+            rhs: u.dim,
+        }),
         (Value::Quantity(a, mut ua), Value::Quantity(b, ub)) => {
             if ua.dim != ub.dim {
                 return Err(CalcError::DimensionMismatch {
@@ -1236,6 +1457,38 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
                 a.checked_mul(&b)?
             };
             Ok(Value::Scalar(res))
+        }
+        (Value::Complex(a), Value::Complex(b)) => {
+            let res = if is_div {
+                a.checked_div(&b)?
+            } else {
+                a.checked_mul(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Complex(a), Value::Scalar(b)) => {
+            let b = Complex::from_real(b);
+            let res = if is_div {
+                a.checked_div(&b)?
+            } else {
+                a.checked_mul(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Scalar(a), Value::Complex(b)) => {
+            let a = Complex::from_real(a);
+            let res = if is_div {
+                a.checked_div(&b)?
+            } else {
+                a.checked_mul(&b)?
+            };
+            Ok(Value::from_complex(res))
+        }
+        (Value::Complex(_), Value::Quantity(_, _) | Value::Unit(_))
+        | (Value::Quantity(_, _) | Value::Unit(_), Value::Complex(_)) => {
+            Err(CalcError::InvalidOperation(format!(
+                "cannot {op} a complex number with a unit or quantity"
+            )))
         }
         // Scalar * Unit / Scalar / Unit -> attaches unit to scalar!
         (Value::Scalar(a), Value::Unit(u)) => {
@@ -1358,18 +1611,23 @@ fn scale_ratio(val: &Number, num: &Number, den: &Number) -> Result<Number, CalcE
 }
 
 fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
-    let exp_num = match rhs {
-        Value::Scalar(n) => n,
-        _ => {
-            return Err(CalcError::InvalidOperation(
-                "exponent must be a dimensionless scalar".into(),
-            ));
+    match (lhs, rhs) {
+        (Value::Scalar(base), Value::Scalar(exp)) => match base.pow(&exp) {
+            Ok(val) => Ok(Value::Scalar(val)),
+            Err(CalcError::MathDomainError(_)) => {
+                let z = Complex::from_real(base).pow(&Complex::from_real(exp))?;
+                Ok(Value::from_complex(z))
+            }
+            Err(e) => Err(e),
+        },
+        (Value::Complex(base), Value::Scalar(exp)) => {
+            Ok(Value::from_complex(base.pow(&Complex::from_real(exp))?))
         }
-    };
-
-    match lhs {
-        Value::Scalar(base) => Ok(Value::Scalar(base.pow(&exp_num)?)),
-        Value::Unit(u) => {
+        (Value::Scalar(base), Value::Complex(exp)) => {
+            Ok(Value::from_complex(Complex::from_real(base).pow(&exp)?))
+        }
+        (Value::Complex(base), Value::Complex(exp)) => Ok(Value::from_complex(base.pow(&exp)?)),
+        (Value::Unit(u), Value::Scalar(exp_num)) => {
             reject_affine_temp(&u, "exponentiate")?;
             let ei = require_int_exp(&exp_num)?;
             let unit = u.powi(ei)?;
@@ -1379,7 +1637,7 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
                 Ok(Value::Unit(unit))
             }
         }
-        Value::Quantity(val, u) => {
+        (Value::Quantity(val, u), Value::Scalar(exp_num)) => {
             reject_affine_temp(&u, "exponentiate")?;
             let ei = require_int_exp(&exp_num)?;
             let new_val = val.powi(i64::from(ei))?;
@@ -1390,9 +1648,17 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
                 Ok(Value::Quantity(new_val, unit))
             }
         }
-        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+        (Value::Unit(_) | Value::Quantity(_, _), _) => Err(CalcError::InvalidOperation(
+            "unit/quantity exponent must be a real integer scalar".into(),
+        )),
+        (Value::Ident(_) | Value::Block(_), _) => Err(CalcError::InvalidOperation(
             "cannot raise an identifier or block to a power".into(),
         )),
+        (_, Value::Unit(_) | Value::Quantity(_, _) | Value::Ident(_) | Value::Block(_)) => {
+            Err(CalcError::InvalidOperation(
+                "exponent must be a dimensionless scalar or complex number".into(),
+            ))
+        }
     }
 }
 
@@ -1432,7 +1698,14 @@ fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
 
 fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
     match v {
-        Value::Scalar(n) => Ok(Value::Scalar(n.sqrt()?)),
+        Value::Scalar(n) => {
+            if n.is_negative() {
+                Ok(Value::from_complex(Complex::from_imag(n.neg().sqrt()?)))
+            } else {
+                Ok(Value::Scalar(n.sqrt()?))
+            }
+        }
+        Value::Complex(z) => Ok(Value::from_complex(z.sqrt()?)),
         Value::Quantity(n, u) => {
             let root_n = n.sqrt()?;
             let (scale_adj, new_u) = u.sqrt()?;
@@ -1494,44 +1767,64 @@ fn apply_trig(
     stack: &mut Vec<Value>,
     angle_mode: AngleMode,
     op: &str,
-    f: fn(&Number) -> Result<Number, CalcError>,
+    real_fn: fn(&Number) -> Result<Number, CalcError>,
+    complex_fn: fn(&Complex) -> Result<Complex, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    let rad = match v {
-        Value::Scalar(n) => to_radians(&n, angle_mode)?,
+    match v {
+        Value::Complex(z) => {
+            stack.push(Value::from_complex(complex_fn(&z)?));
+            Ok(())
+        }
+        Value::Scalar(n) => {
+            let rad = to_radians(&n, angle_mode)?;
+            let res = snap_trig_zero(real_fn(&rad)?);
+            stack.push(Value::Scalar(res));
+            Ok(())
+        }
         Value::Quantity(n, u) if u.dim == Dimension::ANGLE => {
             let rad_unit = UnitExpr::from_si_base(Dimension::ANGLE);
-            u.convert_value(&n, &rad_unit)?
+            let rad = u.convert_value(&n, &rad_unit)?;
+            let res = snap_trig_zero(real_fn(&rad)?);
+            stack.push(Value::Scalar(res));
+            Ok(())
         }
-        _ => {
-            return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a scalar or angle quantity"
-            )));
-        }
-    };
-    let res = snap_trig_zero(f(&rad)?);
-    stack.push(Value::Scalar(res));
-    Ok(())
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires a scalar, complex number, or angle quantity"
+        ))),
+    }
 }
 
 fn apply_inv_trig(
     stack: &mut Vec<Value>,
     angle_mode: AngleMode,
     op: &str,
-    f: fn(&Number) -> Result<Number, CalcError>,
+    real_fn: fn(&Number) -> Result<Number, CalcError>,
+    complex_fn: fn(&Complex) -> Result<Complex, CalcError>,
+    promote_on_domain_err: bool,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    let n = match v {
-        Value::Scalar(n) => n,
+    match v {
+        Value::Scalar(n) => match real_fn(&n) {
+            Ok(rad) => {
+                let out = snap_trig_zero(from_radians(&rad, angle_mode)?);
+                stack.push(Value::Scalar(out));
+            }
+            Err(CalcError::MathDomainError(_)) if promote_on_domain_err => {
+                let z = complex_fn(&Complex::from_real(n))?;
+                stack.push(Value::from_complex(z));
+            }
+            Err(e) => return Err(e),
+        },
+        Value::Complex(z) => {
+            stack.push(Value::from_complex(complex_fn(&z)?));
+        }
         _ => {
             return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a dimensionless scalar"
+                "`{op}` requires a dimensionless scalar or complex number"
             )));
         }
-    };
-    let rad = f(&n)?;
-    let out = snap_trig_zero(from_radians(&rad, angle_mode)?);
-    stack.push(Value::Scalar(out));
+    }
     Ok(())
 }
 
@@ -1699,9 +1992,9 @@ fn collect_compatible_values(
                             rhs: u.dim,
                         });
                     }
-                    Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                    Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a bare Unit, identifier, or block"
+                            "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
                         )));
                     }
                 }
@@ -1730,18 +2023,20 @@ fn collect_compatible_values(
                             rhs: Dimension::ZERO,
                         });
                     }
-                    Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                    Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a bare Unit, identifier, or block"
+                            "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
                         )));
                     }
                 }
             }
             Ok((nums, Some(u0)))
         }
-        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
-            format!("cannot compute `{op}` of a bare Unit, identifier, or block"),
-        )),
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+            Err(CalcError::InvalidOperation(format!(
+                "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
+            )))
+        }
     }
 }
 
@@ -1809,22 +2104,32 @@ fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Resu
     Ok(())
 }
 
-fn apply_scalar_unary(
+fn apply_analytic_unary(
     stack: &mut Vec<Value>,
     op: &str,
-    f: fn(&Number) -> Result<Number, CalcError>,
+    real_fn: fn(&Number) -> Result<Number, CalcError>,
+    complex_fn: fn(&Complex) -> Result<Complex, CalcError>,
+    promote_on_domain_err: bool,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    let n = match v {
-        Value::Scalar(n) => n,
+    match v {
+        Value::Scalar(n) => match real_fn(&n) {
+            Ok(res) => stack.push(Value::Scalar(res)),
+            Err(CalcError::MathDomainError(_)) if promote_on_domain_err => {
+                let z = complex_fn(&Complex::from_real(n))?;
+                stack.push(Value::from_complex(z));
+            }
+            Err(e) => return Err(e),
+        },
+        Value::Complex(z) => {
+            stack.push(Value::from_complex(complex_fn(&z)?));
+        }
         _ => {
             return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a dimensionless scalar"
+                "`{op}` requires a dimensionless scalar or complex number"
             )));
         }
-    };
-    let res = f(&n)?;
-    stack.push(Value::Scalar(res));
+    }
     Ok(())
 }
 
@@ -1837,9 +2142,9 @@ fn apply_rounding(
     let out = match v {
         Value::Scalar(n) => Value::Scalar(f(&n)?),
         Value::Quantity(n, u) => Value::Quantity(f(&n)?, u),
-        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
             return Err(CalcError::InvalidOperation(format!(
-                "cannot `{op}` a bare Unit, identifier, or block"
+                "cannot `{op}` a complex number, bare Unit, identifier, or block"
             )));
         }
     };
@@ -1917,9 +2222,11 @@ fn eval_pct(base: &Value, pct: Value) -> Result<Value, CalcError> {
             reject_affine_temp(u, "pct")?;
             Ok(Value::Quantity(b.checked_mul(&factor)?, u.clone()))
         }
-        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
-            "cannot compute `pct` of a bare unit, identifier, or block".into(),
-        )),
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+            Err(CalcError::InvalidOperation(
+                "cannot compute `pct` of a complex number, bare unit, identifier, or block".into(),
+            ))
+        }
     }
 }
 
@@ -1981,6 +2288,7 @@ fn extract_compatible_pair(
 fn eval_cbrt(v: Value) -> Result<Value, CalcError> {
     match v {
         Value::Scalar(n) => Ok(Value::Scalar(n.cbrt()?)),
+        Value::Complex(z) => Ok(Value::from_complex(z.cbrt()?)),
         Value::Quantity(n, u) => {
             reject_affine_temp(&u, "cbrt")?;
             let root_n = n.cbrt()?;
@@ -2006,9 +2314,23 @@ fn eval_cbrt(v: Value) -> Result<Value, CalcError> {
 
 fn eval_logn(x: Value, base: Value) -> Result<Value, CalcError> {
     match (x, base) {
-        (Value::Scalar(xv), Value::Scalar(bv)) => Ok(Value::Scalar(xv.log_base(&bv)?)),
+        (Value::Scalar(xv), Value::Scalar(bv)) => match xv.log_base(&bv) {
+            Ok(res) => Ok(Value::Scalar(res)),
+            Err(CalcError::MathDomainError(_)) => {
+                let z = Complex::from_real(xv).log_base(&Complex::from_real(bv))?;
+                Ok(Value::from_complex(z))
+            }
+            Err(e) => Err(e),
+        },
+        (Value::Complex(xz), Value::Scalar(bv)) => {
+            Ok(Value::from_complex(xz.log_base(&Complex::from_real(bv))?))
+        }
+        (Value::Scalar(xv), Value::Complex(bz)) => {
+            Ok(Value::from_complex(Complex::from_real(xv).log_base(&bz)?))
+        }
+        (Value::Complex(xz), Value::Complex(bz)) => Ok(Value::from_complex(xz.log_base(&bz)?)),
         _ => Err(CalcError::InvalidOperation(
-            "`logn` requires dimensionless scalars (x base logn)".into(),
+            "`logn` requires dimensionless scalars or complex numbers (x base logn)".into(),
         )),
     }
 }
@@ -2379,4 +2701,119 @@ fn eval_from_hms(v: Value) -> Result<Value, CalcError> {
         .checked_add(&mins.checked_div(&Number::from_i64(60))?)?
         .checked_add(&secs.checked_div(&Number::from_i64(3600))?)?;
     Ok(Value::Scalar(if neg { dec.neg() } else { dec }))
+}
+
+fn require_real_scalar(v: Value, op: &str) -> Result<Number, CalcError> {
+    match v {
+        Value::Scalar(n) => Ok(n),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires real dimensionless scalar argument(s)"
+        ))),
+    }
+}
+
+fn pop4_scalars(
+    stack: &mut Vec<Value>,
+    op: &str,
+) -> Result<(Number, Number, Number, Number), CalcError> {
+    if stack.len() < 4 {
+        return Err(CalcError::StackUnderflow {
+            op: op.into(),
+            needed: 4,
+            available: stack.len(),
+        });
+    }
+    let d = require_real_scalar(stack.pop().expect("len >= 4"), op)?;
+    let c = require_real_scalar(stack.pop().expect("len >= 4"), op)?;
+    let b = require_real_scalar(stack.pop().expect("len >= 4"), op)?;
+    let a = require_real_scalar(stack.pop().expect("len >= 4"), op)?;
+    Ok((a, b, c, d))
+}
+
+fn drain_scalar_cash_flows(
+    stack: &mut Vec<Value>,
+    op: &str,
+    min_flows: usize,
+) -> Result<Vec<Number>, CalcError> {
+    if stack.len() < min_flows {
+        return Err(CalcError::StackUnderflow {
+            op: op.into(),
+            needed: min_flows,
+            available: stack.len(),
+        });
+    }
+    let mut flows = Vec::with_capacity(stack.len());
+    for v in stack.drain(..) {
+        flows.push(require_real_scalar(v, op)?);
+    }
+    Ok(flows)
+}
+
+fn pop_numerical_args(
+    stack: &mut Vec<Value>,
+    op: &str,
+) -> Result<(Number, Number, String), CalcError> {
+    if stack.len() < 3 {
+        return Err(CalcError::StackUnderflow {
+            op: op.into(),
+            needed: 3,
+            available: stack.len(),
+        });
+    }
+    let block_val = stack.pop().expect("len >= 3");
+    let b_val = stack.pop().expect("len >= 3");
+    let a_val = stack.pop().expect("len >= 3");
+    let body = match block_val {
+        Value::Block(body) => body,
+        _ => {
+            return Err(CalcError::InvalidOperation(format!(
+                "`{op}` expects `a b [f]` with a quoted block on top of the stack"
+            )));
+        }
+    };
+    let a = require_real_scalar(a_val, op)?;
+    let b = require_real_scalar(b_val, op)?;
+    Ok((a, b, body))
+}
+
+fn eval_block_scalar(
+    ctx: &EvalCtx<'_>,
+    tokens: &[Token],
+    x: &Number,
+    op: &str,
+) -> Result<Number, CalcError> {
+    if ctx.call_depth >= MAX_CALL_DEPTH {
+        return Err(CalcError::InvalidOperation(
+            "macro call depth limit exceeded".into(),
+        ));
+    }
+    let mut sub = EvalCtx {
+        stack: vec![Value::Scalar(x.clone())],
+        vars: ctx.vars.clone(),
+        config_macros: ctx.config_macros,
+        last_x: None,
+        opts: ctx.opts,
+        angle_mode: ctx.angle_mode,
+        call_depth: ctx.call_depth + 1,
+        steps: 0,
+        block_computed: false,
+    };
+    for tok in tokens {
+        apply_token(&mut sub, tok.clone())?;
+    }
+    if sub.stack.len() != 1 {
+        return Err(CalcError::InvalidOperation(format!(
+            "`{op}` block must produce exactly 1 real scalar, left {} item(s)",
+            sub.stack.len()
+        )));
+    }
+    match sub.stack.pop().expect("len == 1") {
+        Value::Scalar(y) => Ok(y),
+        Value::Complex(_) => Err(CalcError::MathDomainError(format!(
+            "`{op}` block produced a complex value; expected a real scalar"
+        ))),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` block must produce a real scalar"
+        ))),
+    }
 }

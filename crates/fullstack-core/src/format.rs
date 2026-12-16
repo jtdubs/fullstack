@@ -4,6 +4,7 @@ use dashu_base::{DivRem, Signed, UnsignedAbs};
 use dashu_int::{IBig, UBig};
 use serde::{Deserialize, Serialize};
 
+use crate::complex::Complex;
 use crate::number::Number;
 
 /// Maximum denominator displayed as an exact fraction in `Rational` / `MixedRational` modes
@@ -113,6 +114,37 @@ pub fn format_number_with(n: &Number, opts: FormatOptions) -> String {
         NumberFormat::Mixed(max_denom) => format_fraction(n, max_denom, true, opts.thousands_sep),
         NumberFormat::Rational => format_exact_rational(n, false, opts.thousands_sep),
         NumberFormat::MixedRational => format_exact_rational(n, true, opts.thousands_sep),
+    }
+}
+
+/// Format a `Complex` number according to the given `FormatOptions` (always in decimal radix).
+pub fn format_complex_with(z: &Complex, opts: FormatOptions) -> String {
+    let dec_opts = FormatOptions {
+        number_base: NumberBase::Dec,
+        ..opts
+    };
+    if z.im.is_zero() {
+        return format_number_with(&z.re, dec_opts);
+    }
+    let im_mag_str = format_number_with(&z.im.abs(), dec_opts);
+    let im_term = if im_mag_str == "1" {
+        "i".to_string()
+    } else {
+        format!("{im_mag_str}i")
+    };
+    if z.re.is_zero() {
+        if z.im.is_negative() {
+            format!("-{im_term}")
+        } else {
+            im_term
+        }
+    } else {
+        let re_str = format_number_with(&z.re, dec_opts);
+        if z.im.is_negative() {
+            format!("{re_str} - {im_term}")
+        } else {
+            format!("{re_str} + {im_term}")
+        }
     }
 }
 

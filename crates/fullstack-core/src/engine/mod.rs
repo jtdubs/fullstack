@@ -5,8 +5,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::complex::Complex;
 use crate::error::CalcError;
-use crate::format::{FormatOptions, NumberBase, format_number, format_number_with};
+use crate::format::{
+    FormatOptions, NumberBase, format_complex_with, format_number, format_number_with,
+};
 use crate::lexer::{self, Command, Token};
 use crate::number::Number;
 use crate::units::UnitExpr;
@@ -22,10 +25,11 @@ pub enum AngleMode {
     Gradians,
 }
 
-/// One of the five stack value types in `fullstack`.
+/// One of the six stack value types in `fullstack`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Scalar(Number),
+    Complex(Complex),
     Quantity(Number, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
@@ -33,6 +37,17 @@ pub enum Value {
 }
 
 impl Value {
+    /// Construct a `Value` from a `Complex`, automatically cleaning floating-point dust
+    /// and demoting to `Value::Scalar` when the imaginary part is zero.
+    pub fn from_complex(z: Complex) -> Self {
+        let z = z.clean_dust();
+        if z.is_real() {
+            Self::Scalar(z.re)
+        } else {
+            Self::Complex(z)
+        }
+    }
+
     pub fn format_parts(&self) -> (String, Option<String>) {
         self.format_parts_with(FormatOptions::raw())
     }
@@ -40,6 +55,7 @@ impl Value {
     pub fn format_parts_with(&self, opts: FormatOptions) -> (String, Option<String>) {
         match self {
             Self::Scalar(n) => (format_number_with(n, opts), None),
+            Self::Complex(z) => (format_complex_with(z, opts), None),
             Self::Quantity(n, u) => {
                 let dec_opts = FormatOptions {
                     number_base: NumberBase::Dec,
@@ -58,6 +74,7 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Scalar(n) => write!(f, "{}", format_number(n)),
+            Self::Complex(z) => write!(f, "{z}"),
             Self::Quantity(n, u) => write!(f, "{} {}", format_number(n), u),
             Self::Unit(u) => write!(f, "{}", u),
             Self::Ident(name) => write!(f, "'{name}"),

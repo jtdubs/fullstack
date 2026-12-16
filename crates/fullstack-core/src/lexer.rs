@@ -1,5 +1,6 @@
 use dashu_int::{IBig, UBig};
 
+use crate::complex::Complex;
 use crate::error::CalcError;
 use crate::number::Number;
 use crate::units::{UnitExpr, registry};
@@ -140,6 +141,25 @@ pub enum Command {
     Scalar,
     Simplify,
     Si,
+    // Numerical blocks
+    Solve,
+    Integrate,
+    // Financial / TVM
+    Pv,
+    Fv,
+    Pmt,
+    Nper,
+    Npv,
+    Irr,
+    // Complex
+    ImagUnit,
+    NegImagUnit,
+    Re,
+    Im,
+    Conj,
+    Arg,
+    Rect,
+    Polar,
     // Constants
     Pi,
     Tau,
@@ -172,6 +192,7 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
     Number(Number),
+    Complex(Complex),
     Quantity(Number, UnitExpr),
     Unit(UnitExpr),
     Ident(String),
@@ -420,6 +441,8 @@ fn match_command(word: &str) -> Option<Command> {
         "tau" | "τ" => return Some(Command::Tau),
         "phi" | "φ" => return Some(Command::Phi),
         "e" => return Some(Command::EulerE),
+        "i" => return Some(Command::ImagUnit),
+        "-i" => return Some(Command::NegImagUnit),
         "c" => return Some(Command::SpeedOfLight),
         "g0" => return Some(Command::StdGravity),
         "Na" => return Some(Command::Avogadro),
@@ -570,6 +593,20 @@ fn match_command(word: &str) -> Option<Command> {
         "scalar" => Some(Command::Scalar),
         "simplify" => Some(Command::Simplify),
         "si" => Some(Command::Si),
+        "solve" => Some(Command::Solve),
+        "integrate" => Some(Command::Integrate),
+        "pv" => Some(Command::Pv),
+        "fv" => Some(Command::Fv),
+        "pmt" => Some(Command::Pmt),
+        "nper" => Some(Command::Nper),
+        "npv" => Some(Command::Npv),
+        "irr" => Some(Command::Irr),
+        "re" => Some(Command::Re),
+        "im" => Some(Command::Im),
+        "conj" => Some(Command::Conj),
+        "arg" => Some(Command::Arg),
+        "rect" => Some(Command::Rect),
+        "polar" => Some(Command::Polar),
         _ => None,
     }
 }
@@ -626,6 +663,14 @@ fn try_parse_number_or_quantity(word: &str) -> Result<Option<Token>, CalcError> 
     };
     if rest.is_empty() {
         return Ok(Some(Token::Number(val)));
+    }
+
+    // Glued imaginary literal: `3i`, `-2.5i`, `1.5e-3i` (exact lowercase `i`).
+    if rest == "i" {
+        if val.is_zero() {
+            return Ok(Some(Token::Number(Number::zero())));
+        }
+        return Ok(Some(Token::Complex(Complex::from_imag(val))));
     }
 
     // Fast path: single registered unit (also permits affine temperatures like `20degC`).

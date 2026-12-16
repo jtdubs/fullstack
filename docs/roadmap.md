@@ -88,18 +88,21 @@ RPN calculator while preserving its lightweight, offline, keyboard-first design.
 - **Unobtrusive multi-base programmer readout:** Contextual single-line `HEX` / `DEC` / `OCT` /
   `BIN` + bit-width readout of top-of-stack integers, completely hidden in `DEC` mode.
 
+### Phase 6: Financial, Numerical Blocks & Complex Numbers (Done)
+
+- **Financial / TVM toolkit:** Time-value-of-money and cash-flow calculations (`pv`, `fv`, `pmt`,
+  `nper`, `npv`, `irr`) using ordinary-annuity sign conventions and stack-consuming cash flows.
+- **Numerical `solve` & `integrate` on `[ ... ]` blocks:** Pure-Rust 256-bit Brent–Dekker
+  root-finding and global adaptive Gauss–Kronrod (G7–K15) quadrature over isolated, read-only
+  quoted blocks with iteration and subdivision caps.
+- **First-class Complex numbers:** `Value::Complex` with `i`/`-i` and glued imaginary literals
+  (`3i`, `-2.5i`), rectangular/polar construction & inspection (`re`, `im`, `conj`, `arg`, `rect`,
+  `polar`), full arithmetic/trig/hyperbolic/log/root support, automatic real-to-complex promotion,
+  and automatic zero-imaginary demotion.
+
 ---
 
 ## Upcoming Phases
-
-### Phase 6: Financial, Numerical Blocks & Complex Numbers
-
-- **Financial / TVM toolkit:** Time-value-of-money and cash-flow calculations (`pv`, `fv`, `pmt`,
-  `nper`, `npv`, `irr`).
-- **Numerical `solve` & `integrate` on `[ ... ]` blocks:** Pure-Rust root-finding (Brent's method)
-  and adaptive numerical quadrature directly over quoted blocks with iteration caps.
-- **First-class Complex numbers:** Rectangular and polar construction/inspection (`re`, `im`,
-  `conj`, `arg`, `rect`, `polar`) with full arithmetic, trig, hyperbolic, log, and root support.
 
 ### Phase 7: Vectors / Lists / Matrices (Design-First)
 

@@ -622,10 +622,10 @@ fn math_and_stack_edge_cases() {
         calc.eval_line("0 ln"),
         Err(CalcError::MathDomainError(_))
     ));
-    assert!(matches!(
-        calc.eval_line("-1 log10"),
-        Err(CalcError::MathDomainError(_))
-    ));
+    // Negative log10 auto-promotes to complex: ln(-1) / ln(10) = (pi / ln(10)) i.
+    calc.eval_line("-1 log10").unwrap();
+    assert!(matches!(calc.top(), Some(Value::Complex(_))));
+    calc.clear();
     assert!(matches!(
         calc.eval_line("0 log2"),
         Err(CalcError::MathDomainError(_))
@@ -1363,10 +1363,10 @@ fn phase5_expanded_math_and_number_theory() {
     assert_close(&eval_top(&["0.4 tanh atanh"]), 0.4, 1e-12);
 
     let mut calc = Calculator::new();
-    assert!(matches!(
-        calc.eval_line("0.5 acosh"),
-        Err(CalcError::MathDomainError(_))
-    ));
+    // 0.5 acosh auto-promotes to complex (pi/3 * i).
+    calc.eval_line("0.5 acosh").unwrap();
+    assert!(matches!(calc.top(), Some(Value::Complex(_))));
+    calc.clear();
     assert!(matches!(
         calc.eval_line("1 atanh"),
         Err(CalcError::MathDomainError(_))
@@ -1529,4 +1529,164 @@ fn phase5_multibase_summary() {
     let summary = format_multibase_summary(&big, NumberBase::Hex).unwrap();
     assert!(!summary.contains("BIN"));
     assert!(summary.contains("41b"));
+}
+
+#[test]
+fn phase6_financial_tvm_and_cashflows() {
+    // 30-year mortgage: $200,000 at 6% APR (0.5%/month), FV = 0.
+    let pmt = eval_top(&["0.005 360 200000 0 pmt"]);
+    assert_close(&pmt, -1199.101050305505, 1e-9);
+
+    // Round-trip PV, FV, NPER.
+    let mut calc = Calculator::new();
+    calc.eval_line("0.005 360 200000 0 pmt 'p store").unwrap();
+    calc.eval_line("0.005 360 p 0 pv").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 200000.0, 1e-9);
+    calc.eval_line("clear 0.005 360 p 200000 fv").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 0.0, 1e-9);
+    calc.eval_line("clear 0.005 p 200000 0 nper").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 360.0, 1e-9);
+
+    // Zero-rate TVM.
+    assert_eq!(eval_top(&["0 12 1200 0 pmt"]), "-100");
+    assert_eq!(eval_top(&["0 12 -100 0 pv"]), "1200");
+    assert_eq!(eval_top(&["0 12 -100 1200 fv"]), "0");
+    assert_eq!(eval_top(&["0 -100 1200 0 nper"]), "12");
+
+    // NPV and IRR (t = 0..n, stack-consuming).
+    let irr_str = eval_top(&["-1000 300 400 500 irr"]);
+    assert_close(&irr_str, 0.088963394692, 1e-9);
+
+    // NPV at IRR is 0.
+    let mut c2 = Calculator::new();
+    c2.eval_line("-1000 300 400 500 irr 'r store").unwrap();
+    c2.eval_line("-1000 300 400 500 r npv").unwrap();
+    assert_close(&c2.top().unwrap().to_string(), 0.0, 1e-12);
+
+    // Atomic rollback when IRR has no sign change.
+    let mut c3 = Calculator::new();
+    c3.eval_line("100 200 300").unwrap();
+    assert!(matches!(
+        c3.eval_line("irr"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert_eq!(c3.stack().len(), 3);
+}
+
+#[test]
+fn phase6_numerical_solve_and_integrate() {
+    // Root-finding: x^2 - 2 = 0 on [0, 2] -> sqrt(2).
+    let root = eval_top(&["0 2 [dup * 2 -] solve"]);
+    assert_close(&root, 2.0f64.sqrt(), 1e-14);
+
+    // Dottie number: cos(x) - x = 0 on [0, 1].
+    let dottie = eval_top(&["0 1 [dup cos swap -] solve"]);
+    assert_close(&dottie, 0.7390851332151607, 1e-14);
+
+    // Blocks can read user variables without mutating them.
+    let mut calc = Calculator::new();
+    calc.eval_line("9 'k store").unwrap();
+    calc.eval_line("0 10 [dup * k -] solve").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 3.0, 1e-14);
+    assert_eq!(
+        calc.vars().get("k"),
+        Some(&Value::Scalar(fullstack_core::Number::from_i64(9)))
+    );
+
+    // Quadrature: sin on [0, pi] = 2, x^2 on [0, 1] = 1/3, sqrt(x) on [0, 1] = 2/3.
+    assert_close(&eval_top(&["0 pi [sin] integrate"]), 2.0, 1e-14);
+    assert_close(&eval_top(&["0 1 [dup *] integrate"]), 1.0 / 3.0, 1e-14);
+    assert_close(&eval_top(&["0 1 [sqrt] integrate"]), 2.0 / 3.0, 1e-14);
+    assert_eq!(eval_top(&["2 2 [dup *] integrate"]), "0");
+    assert_close(&eval_top(&["pi 0 [sin] integrate"]), -2.0, 1e-14);
+
+    // Unbracketed solve fails atomically.
+    let mut c2 = Calculator::new();
+    c2.eval_line("42").unwrap();
+    assert!(matches!(
+        c2.eval_line("1 2 [dup * 1 +] solve"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert_eq!(c2.stack().len(), 1);
+    assert_eq!(c2.top().unwrap().to_string(), "42");
+
+    // Block that promotes to complex inside real integrate fails cleanly.
+    let mut c3 = Calculator::new();
+    assert!(matches!(
+        c3.eval_line("-1 1 [sqrt] integrate"),
+        Err(CalcError::MathDomainError(_))
+    ));
+}
+
+#[test]
+fn phase6_complex_numbers_and_auto_promotion() {
+    // Literals, construction, inspection, and demotion.
+    assert_eq!(eval_top(&["i"]), "i");
+    assert_eq!(eval_top(&["-i"]), "-i");
+    assert_eq!(eval_top(&["3i"]), "3i");
+    assert_eq!(eval_top(&["-2.5i"]), "-2.5i");
+    assert_eq!(eval_top(&["3 4i +"]), "3 + 4i");
+    assert_eq!(eval_top(&["3 4 rect"]), "3 + 4i");
+    assert_eq!(eval_top(&["3 0 rect"]), "3");
+    assert_eq!(eval_top(&["3 4i + re"]), "3");
+    assert_eq!(eval_top(&["3 4i + im"]), "4");
+    assert_eq!(eval_top(&["5 im"]), "0");
+    assert_eq!(eval_top(&["3 4i + conj"]), "3 - 4i");
+    assert_eq!(eval_top(&["3 4i + abs"]), "5");
+
+    // Exact arithmetic & integer powers, with automatic demotion to Scalar.
+    assert_eq!(eval_top(&["i dup *"]), "-1");
+    assert_eq!(eval_top(&["1 i + 4 ^"]), "-4");
+    assert_eq!(eval_top(&["3 4i + 3 4i - *"]), "25");
+    assert_eq!(eval_top(&["1 2i + 1 2i - /"]), "-0.6 + 0.8i");
+
+    // Euler's identity: automatic dust snapping & demotion.
+    assert_eq!(eval_top(&["e i pi * ^"]), "-1");
+    assert_eq!(eval_top(&["e i pi 2 / * ^"]), "i");
+
+    // Polar construction and arg respect AngleMode and angle quantities.
+    assert_eq!(eval_top(&["degmode 2 90 polar"]), "2i");
+    assert_eq!(eval_top(&["2 90deg polar"]), "2i");
+    assert_eq!(eval_top(&["degmode 1 i + arg"]), "45");
+    assert_eq!(eval_top(&["gradmode i arg"]), "100");
+    assert_close(&eval_top(&["i arg"]), std::f64::consts::FRAC_PI_2, 1e-14);
+
+    // Automatic real-to-complex promotion.
+    assert_eq!(eval_top(&["-1 sqrt"]), "i");
+    assert_eq!(eval_top(&["-4 sqrt"]), "2i");
+    assert_eq!(eval_top(&["-1 0.5 ^"]), "i");
+    assert_eq!(eval_top(&["-1 ln im"]), eval_top(&["pi"]));
+    assert_eq!(eval_top(&["-8 cbrt"]), "-2"); // Real negative cube root stays real.
+
+    // Analytic trig/hyperbolic round-trips on complex values.
+    let mut calc = Calculator::new();
+    calc.eval_line("2 asin sin").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 2.0, 1e-14);
+    calc.eval_line("clear 2 acos cos").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 2.0, 1e-14);
+    calc.eval_line("clear 0.5 acosh cosh").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 0.5, 1e-14);
+    calc.eval_line("clear 2 atanh tanh").unwrap();
+    assert_close(&calc.top().unwrap().to_string(), 2.0, 1e-14);
+
+    // Stack stats sum/mean/prod work on complex stacks.
+    assert_eq!(eval_top(&["1 2i + 3 4i + sum"]), "4 + 6i");
+    assert_eq!(eval_top(&["1 2i + 3 4i + mean"]), "2 + 3i");
+    assert_eq!(eval_top(&["1 i + 1 i - prod"]), "2");
+
+    // Formatting modes on complex values.
+    let mut fc = Calculator::new();
+    fc.eval_line("2 fix 3 1i +").unwrap();
+    assert_eq!(
+        fc.format_value(fc.top().unwrap()),
+        ("3.00 + 1.00i".to_string(), None)
+    );
+
+    // Session serde round-trip preserves Value::Complex losslessly.
+    let mut sc = Calculator::new();
+    sc.eval_line("3 4i +").unwrap();
+    let state = sc.export_state();
+    let json = serde_json::to_string(&state).unwrap();
+    let restored: fullstack_core::CalculatorState = serde_json::from_str(&json).unwrap();
+    assert_eq!(state, restored);
 }
