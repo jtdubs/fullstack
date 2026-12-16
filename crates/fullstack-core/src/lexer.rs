@@ -3,7 +3,7 @@ use std::str::FromStr;
 use rust_decimal::Decimal;
 
 use crate::error::CalcError;
-use crate::units::{UnitExpr, registry};
+use crate::units::{UnitExpr, decimal_powi, registry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -305,13 +305,28 @@ fn classify_word(word: &str) -> Result<Token, CalcError> {
         return Ok(tok);
     }
 
-    // 4. Plain numeric literal or glued quantity literal (`3ft`, `-20degC`, `1e3Hz`).
-    if let Some(tok) = try_parse_number_or_quantity(word) {
+    // 4. Plain numeric literal or glued quantity literal (`3ft`, `5mi/hr`, `9.81m/s^2`, `60/s`).
+    if let Some(tok) = try_parse_number_or_quantity(word)? {
         return Ok(tok);
     }
 
-    // 5. Bare unit token (always pushes a `Unit`).
+    // 5. Bare unit token or compound unit expression (`km`, `km/hr`, `m/s^2`, `J/(mol*K)`).
     if let Some(unit) = registry::lookup(word) {
+        return Ok(Token::Unit(unit));
+    }
+    if has_unit_op(word)
+        && let Some((num, den, unit)) = try_parse_compound_unit(word)?
+    {
+        if unit.dim.is_zero() {
+            let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
+            return Ok(Token::Number(ratio));
+        }
+        if num != den {
+            return Err(CalcError::InvalidOperation(
+                "compound bare unit has non-unitary scale factor; attach a numeric value first"
+                    .into(),
+            ));
+        }
         return Ok(Token::Unit(unit));
     }
 
@@ -489,19 +504,260 @@ fn try_parse_radix_literal(word: &str) -> Result<Option<Token>, CalcError> {
     Ok(Some(Token::Number(val)))
 }
 
-fn try_parse_number_or_quantity(word: &str) -> Option<Token> {
-    let split = scan_number_prefix(word)?;
+fn try_parse_number_or_quantity(word: &str) -> Result<Option<Token>, CalcError> {
+    let Some(split) = scan_number_prefix(word) else {
+        return Ok(None);
+    };
     let num_str = &word[..split];
     let rest = &word[split..];
 
-    let val = parse_decimal(num_str)?;
+    let Some(val) = parse_decimal(num_str) else {
+        return Ok(None);
+    };
     if rest.is_empty() {
-        return Some(Token::Number(val));
+        return Ok(Some(Token::Number(val)));
     }
 
-    // Glued quantity literal: numeric prefix immediately followed by a valid unit name.
-    let unit = registry::lookup(rest)?;
-    Some(Token::Quantity(val, unit))
+    // Fast path: single registered unit (also permits affine temperatures like `20degC`).
+    if let Some(unit) = registry::lookup(rest) {
+        return Ok(Some(Token::Quantity(val, unit)));
+    }
+
+    // Compound unit suffix: e.g. `5mi/hr`, `9.81m/s^2`, `10kW*hr`, `60/s`, `60/(m*s)`.
+    if !has_unit_op(rest) {
+        return Ok(None);
+    }
+    let parsed = if rest.starts_with('/') {
+        try_parse_leading_div_unit(rest)?
+    } else {
+        try_parse_compound_unit(rest)?
+    };
+    let Some((num, den, unit)) = parsed else {
+        return Ok(None);
+    };
+
+    let scaled = if num == den {
+        val
+    } else if let Some(prod) = val.checked_mul(num) {
+        prod.checked_div(den).ok_or(CalcError::Overflow)?
+    } else {
+        let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
+        val.checked_mul(ratio).ok_or(CalcError::Overflow)?
+    };
+
+    if unit.dim.is_zero() {
+        Ok(Some(Token::Number(scaled)))
+    } else {
+        Ok(Some(Token::Quantity(scaled, unit)))
+    }
+}
+
+fn has_unit_op(s: &str) -> bool {
+    s.bytes()
+        .any(|b| matches!(b, b'*' | b'/' | b'^' | b'(' | b')'))
+}
+
+/// Parse a compound unit expression: `expr := factor (('*' | '/') factor)*`.
+/// Returns `Ok(None)` if the string is not a valid unit expression (e.g. contains unknown identifiers),
+/// or `Err` if a valid unit expression violates unit rules (e.g. affine temp or exponent overflow).
+fn try_parse_compound_unit(src: &str) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    let mut parser = UnitParser::new(src);
+    let Some(res) = parser.parse_expr()? else {
+        return Ok(None);
+    };
+    if !parser.is_eof() {
+        return Ok(None);
+    }
+    Ok(Some(res))
+}
+
+/// Parse a leading-division unit suffix like `/s`, `/min`, `/hr*m`, `/(m*s)`.
+fn try_parse_leading_div_unit(
+    src: &str,
+) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+    let mut parser = UnitParser::new(src);
+    if !parser.eat('/') {
+        return Ok(None);
+    }
+    let Some((r_num, r_den, r_unit)) = parser.parse_factor()? else {
+        return Ok(None);
+    };
+    if r_unit.is_affine_temp() {
+        return Err(CalcError::InvalidOperation(format!(
+            "cannot divide affine temperature `{r_unit}`; convert to K or strip units"
+        )));
+    }
+    let inv_unit = r_unit.powi(-1)?;
+    let Some(res) = parser.parse_expr_tail(r_den, r_num, inv_unit)? else {
+        return Ok(None);
+    };
+    if !parser.is_eof() {
+        return Ok(None);
+    }
+    Ok(Some(res))
+}
+
+struct UnitParser<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> UnitParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn eat(&mut self, expected: char) -> bool {
+        if self.peek() == Some(expected) {
+            self.pos += expected.len_utf8();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn parse_expr(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+        let Some((num, den, unit)) = self.parse_factor()? else {
+            return Ok(None);
+        };
+        self.parse_expr_tail(num, den, unit)
+    }
+
+    fn parse_expr_tail(
+        &mut self,
+        mut num: Decimal,
+        mut den: Decimal,
+        mut unit: UnitExpr,
+    ) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+        while let Some(op) = self.peek() {
+            let is_div = match op {
+                '*' => false,
+                '/' => true,
+                _ => break,
+            };
+            self.pos += 1;
+            let Some((r_num, r_den, r_unit)) = self.parse_factor()? else {
+                return Ok(None);
+            };
+            let op_name = if is_div { "divide" } else { "multiply" };
+            if unit.is_affine_temp() {
+                return Err(CalcError::InvalidOperation(format!(
+                    "cannot {op_name} affine temperature `{unit}`; convert to K or strip units"
+                )));
+            }
+            if r_unit.is_affine_temp() {
+                return Err(CalcError::InvalidOperation(format!(
+                    "cannot {op_name} affine temperature `{r_unit}`; convert to K or strip units"
+                )));
+            }
+            let (c_num, c_den, combined) = unit.combine(&r_unit, is_div)?;
+            if is_div {
+                num = num
+                    .checked_mul(r_den)
+                    .and_then(|v| v.checked_mul(c_num))
+                    .ok_or(CalcError::Overflow)?;
+                den = den
+                    .checked_mul(r_num)
+                    .and_then(|v| v.checked_mul(c_den))
+                    .ok_or(CalcError::Overflow)?;
+            } else {
+                num = num
+                    .checked_mul(r_num)
+                    .and_then(|v| v.checked_mul(c_num))
+                    .ok_or(CalcError::Overflow)?;
+                den = den
+                    .checked_mul(r_den)
+                    .and_then(|v| v.checked_mul(c_den))
+                    .ok_or(CalcError::Overflow)?;
+            }
+            unit = combined;
+        }
+        Ok(Some((num, den, unit)))
+    }
+
+    fn parse_factor(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+        let Some((mut num, mut den, mut unit)) = self.parse_atom()? else {
+            return Ok(None);
+        };
+        if self.eat('^') {
+            let Some(exp) = self.scan_signed_i8()? else {
+                return Ok(None);
+            };
+            if unit.is_affine_temp() {
+                return Err(CalcError::InvalidOperation(format!(
+                    "cannot exponentiate affine temperature `{unit}`; convert to K or strip units"
+                )));
+            }
+            unit = unit.powi(exp)?;
+            if num != den {
+                let ratio = num.checked_div(den).ok_or(CalcError::Overflow)?;
+                num = decimal_powi(ratio, exp)?;
+                den = Decimal::ONE;
+            }
+        }
+        Ok(Some((num, den, unit)))
+    }
+
+    fn parse_atom(&mut self) -> Result<Option<(Decimal, Decimal, UnitExpr)>, CalcError> {
+        if self.eat('(') {
+            let Some(inner) = self.parse_expr()? else {
+                return Ok(None);
+            };
+            if !self.eat(')') {
+                return Ok(None);
+            }
+            return Ok(Some(inner));
+        }
+
+        let start = self.pos;
+        while let Some(ch) = self.peek() {
+            if matches!(ch, '*' | '/' | '^' | '(' | ')') || ch.is_whitespace() {
+                break;
+            }
+            self.pos += ch.len_utf8();
+        }
+        if self.pos == start {
+            return Ok(None);
+        }
+        let name = &self.src[start..self.pos];
+        let Some(unit) = registry::lookup(name) else {
+            return Ok(None);
+        };
+        Ok(Some((Decimal::ONE, Decimal::ONE, unit)))
+    }
+
+    fn scan_signed_i8(&mut self) -> Result<Option<i8>, CalcError> {
+        let start = self.pos;
+        if self.peek() == Some('-') || self.peek() == Some('+') {
+            self.pos += 1;
+        }
+        let digit_start = self.pos;
+        while let Some(ch) = self.peek() {
+            if ch.is_ascii_digit() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == digit_start {
+            return Ok(None);
+        }
+        let raw = &self.src[start..self.pos];
+        let exp = raw.parse::<i8>().map_err(|_| CalcError::Overflow)?;
+        Ok(Some(exp))
+    }
 }
 
 /// Returns the byte index of the end of the longest valid decimal (optionally scientific) prefix,

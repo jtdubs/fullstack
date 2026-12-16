@@ -33,9 +33,9 @@ pub fn apply_tab_completion(
         };
         Some((comp.token_start, comp.candidates[comp.index].clone()))
     } else {
-        // Extract trailing non-whitespace / non-bracket token.
+        // Extract trailing token (also splitting at block/compound-unit delimiters).
         let token_start = current
-            .rfind(|c: char| c.is_whitespace() || c == '[')
+            .rfind(|c: char| c.is_whitespace() || matches!(c, '[' | '*' | '/' | '('))
             .map(|i| i + current[i..].chars().next().map_or(1, char::len_utf8))
             .unwrap_or(0);
         let prefix = &current[token_start..];
@@ -94,6 +94,67 @@ fn ends_with_numeric_exp(s: &str) -> bool {
     saw_digit
 }
 
+/// Returns `true` when `s` is a plain numeric literal (decimal, scientific, or radix),
+/// so unit-syntax operators (`*`, `/`, `^`) should still fire as instant stack operators.
+fn is_plain_number(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let body = s
+        .strip_prefix('+')
+        .or_else(|| s.strip_prefix('-'))
+        .unwrap_or(s);
+    if body.is_empty() {
+        return false;
+    }
+    if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        return !hex.is_empty() && hex.chars().all(|c| c == '_' || c.is_ascii_hexdigit());
+    }
+    if let Some(bin) = body.strip_prefix("0b").or_else(|| body.strip_prefix("0B")) {
+        return !bin.is_empty() && bin.chars().all(|c| matches!(c, '_' | '0' | '1'));
+    }
+    if let Some(oct) = body.strip_prefix("0o").or_else(|| body.strip_prefix("0O")) {
+        return !oct.is_empty() && oct.chars().all(|c| c == '_' || matches!(c, '0'..='7'));
+    }
+
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    let mut has_digits = false;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+        if bytes[i].is_ascii_digit() {
+            has_digits = true;
+        }
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+            if bytes[i].is_ascii_digit() {
+                has_digits = true;
+            }
+            i += 1;
+        }
+    }
+    if !has_digits {
+        return false;
+    }
+    if i == bytes.len() {
+        return true;
+    }
+    if bytes[i] == b'e' || bytes[i] == b'E' {
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let exp_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        return i > exp_start && i == bytes.len();
+    }
+    false
+}
+
 /// Returns the operator string to execute immediately for a space-gated instant key press,
 /// or `None` if the key should be inserted as normal text.
 pub fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
@@ -103,33 +164,53 @@ pub fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> 
     }
 
     let ends_with_exp = ends_with_numeric_exp(current_text);
+    let ends_with_caret = current_text.ends_with('^');
     let is_bare_sign = current_text == "-" || current_text == "+";
+    let in_unit_token = !current_text.is_empty() && !is_plain_number(current_text);
 
     match key {
         Key::plus | Key::KP_Add => {
-            if ends_with_exp {
+            if ends_with_exp || ends_with_caret {
                 None
             } else {
                 Some("+")
             }
         }
         Key::KP_Subtract => {
-            if ends_with_exp {
+            if ends_with_exp || ends_with_caret {
                 None
             } else {
                 Some("-")
             }
         }
         Key::minus => {
-            if current_text.is_empty() || ends_with_exp || is_bare_sign {
+            if current_text.is_empty() || ends_with_exp || ends_with_caret || is_bare_sign {
                 None
             } else {
                 Some("-")
             }
         }
-        Key::asterisk | Key::KP_Multiply => Some("*"),
-        Key::slash | Key::KP_Divide => Some("/"),
-        Key::asciicircum => Some("^"),
+        Key::asterisk | Key::KP_Multiply => {
+            if in_unit_token {
+                None
+            } else {
+                Some("*")
+            }
+        }
+        Key::slash | Key::KP_Divide => {
+            if in_unit_token {
+                None
+            } else {
+                Some("/")
+            }
+        }
+        Key::asciicircum => {
+            if in_unit_token {
+                None
+            } else {
+                Some("^")
+            }
+        }
         Key::percent => Some("%"),
         _ => None,
     }
@@ -164,6 +245,15 @@ mod tests {
         assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
         assert_eq!(instant_op_for_key("[", Key::plus), None);
         assert_eq!(instant_op_for_key("[2", Key::asterisk), None);
+        // Compound unit tokens allow `*`, `/`, `^`, and `^-` without instant firing.
+        assert_eq!(instant_op_for_key("5mi", Key::slash), None);
+        assert_eq!(instant_op_for_key("km", Key::slash), None);
+        assert_eq!(instant_op_for_key("10kW", Key::asterisk), None);
+        assert_eq!(instant_op_for_key("100ft", Key::asciicircum), None);
+        assert_eq!(instant_op_for_key("m/s^", Key::minus), None);
+        // Plain numbers (including hex/sci) still instant-fire `*`, `/`, `^`.
+        assert_eq!(instant_op_for_key("0xff", Key::slash), Some("/"));
+        assert_eq!(instant_op_for_key("1e3", Key::asterisk), Some("*"));
     }
 
     #[test]

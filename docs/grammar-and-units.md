@@ -18,8 +18,10 @@ Every stack entry is one of five types:
    - `3 km hr / *` → `3 km/hr`
    - `3 s /` → `3 1/s`
    - `100 ft 2 ^ *` → `100 ft^2`
-3. **Glued quantity literals** (`3ft`, `5.5m`, `-20degC`) are lexed directly as `Quantity` tokens
-   for fast everyday entry.
+3. **Glued & compound unit literals**: within a single whitespace-delimited token, you can write
+   glued quantities (`3ft`, `5mi/hr`, `9.81m/s^2`, `10kW*hr`, `60/s`, `-20degC`) or bare compound
+   units (`km/hr`, `m/s^2`, `ft^2`, `J/(mol*K)`, `s^-1`) using `*`, `/`, `^`, and optional `(...)`.
+   Whitespace remains the RPN token boundary (`5mi/hr km/hr to`).
 4. **Postfix conversion (`to`)**: pops a target `Unit` and a `Quantity`, verifying dimensional
    compatibility and converting the value.
 5. **Stripping (`scalar`)**: converts a `Quantity` to a bare `Scalar` with the same numeric value.

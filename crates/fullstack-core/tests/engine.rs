@@ -1060,3 +1060,55 @@ fn config_macros_fallback_and_shadowing() {
     let state = calc.export_state();
     assert!(state.vars.is_empty());
 }
+
+#[test]
+fn compound_unit_and_glued_quantity_literals() {
+    // Glued compound quantities & bare compound units with `to`.
+    assert_eq!(eval_top(&["5mi/hr km/hr to"]), "8.04672 km/hr");
+    assert_eq!(eval_top(&["100ft^2"]), "100 ft^2");
+    assert_eq!(eval_top(&["9.81m/s^2"]), "9.81 m/s^2");
+    assert_eq!(eval_top(&["10kW*hr J to"]), "36000000 J");
+    assert_eq!(eval_top(&["3e8m/s"]), "300000000 m/s");
+
+    // Parenthesized grouping and left-associative division.
+    assert_eq!(eval_top(&["100J/(mol*K)"]), "100 J/(mol*K)");
+    assert_eq!(eval_top(&["100J/mol/K"]), "100 J/(mol*K)");
+    assert_eq!(eval_top(&["50W/(m^2*K)"]), "50 W/(m^2*K)");
+
+    // Negative exponents and leading-division quantities.
+    assert_eq!(eval_top(&["60/s"]), "60 1/s");
+    assert_eq!(eval_top(&["60/min s^-1 to"]), "1 1/s");
+    assert_eq!(eval_top(&["60/min Hz to"]), "1 Hz");
+
+    // Copy-paste round-trip of displayed compound units works cleanly.
+    let mut calc = Calculator::new();
+    calc.eval_line("10N 2m *").unwrap();
+    let displayed = calc.top().unwrap().to_string(); // "20 N*m"
+    assert_eq!(displayed, "20 N*m");
+    calc.eval_line("clear 20N*m J to").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "20 J");
+
+    // Dimensionless cancellation in glued compound quantities yields a scalar.
+    assert_eq!(eval_top(&["5km/m"]), "5000");
+
+    // Non-unit expressions like `5/2` and `foo/bar` are NOT parsed as units.
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("5/2"),
+        Err(CalcError::UnknownToken(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("foo/bar"),
+        Err(CalcError::UnknownToken(_))
+    ));
+
+    // Affine temperatures cannot be used in compound unit expressions.
+    assert!(matches!(
+        calc.eval_line("20degC/m"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("degC^2"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+}
