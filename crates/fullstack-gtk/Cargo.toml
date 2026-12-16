@@ -36,4 +36,5 @@ assets = [
     ["../../assets/fullstack.svg", "usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg", "644"],
     ["../../docs/man/fullstack.1", "usr/share/man/man1/fullstack.1", "644"],
     ["../../README.md", "usr/share/doc/fullstack/README.md", "644"],
+    ["target/release/THIRD_PARTY_LICENSES.txt", "usr/share/doc/fullstack/THIRD_PARTY_LICENSES.txt", "644"],
 ]

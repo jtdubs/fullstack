@@ -17,7 +17,25 @@ clippy:
 test:
     cargo test --workspace
 
-presubmit: fmt-check clippy test
+# Check dependency licenses against the permissive allowlist (uses cargo-deny if installed,
+# otherwise validates linked crate SPDX tokens offline via scripts/generate-third-party-licenses.py).
+license-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+    if command -v cargo-deny >/dev/null 2>&1; then
+        cargo deny check licenses
+    fi
+    python3 scripts/generate-third-party-licenses.py --offline --check --target "$HOST_TARGET"
+
+# Generate THIRD_PARTY_LICENSES.txt for the host target into `target/release/` (or a custom path).
+licenses out_file="target/release/THIRD_PARTY_LICENSES.txt":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+    python3 scripts/generate-third-party-licenses.py --target "$HOST_TARGET" -o "{{out_file}}"
+
+presubmit: fmt-check clippy license-check test
 
 run:
     cargo run --bin fullstack
@@ -61,5 +79,6 @@ uninstall:
     $SUDO rm -f "${DESTDIR}${PREFIX}/share/man/man1/fscalc.1"
 
 deb: build-release
+    just licenses
     cargo deb -p fullstack-gtk --no-build
     cargo deb -p fullstack-cli --no-build

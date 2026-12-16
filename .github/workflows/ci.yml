@@ -18,7 +18,7 @@ env:
 
 jobs:
   presubmit:
-    name: Presubmit (fmt, clippy, test)
+    name: Presubmit (fmt, clippy, licenses, test)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -38,6 +38,9 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
 
       - name: Run presubmit
         run: just presubmit
@@ -79,9 +82,12 @@ jobs:
       - name: Install cargo-deb
         uses: taiki-e/install-action@cargo-deb
 
-      - name: Build release binaries and .deb packages
+      - name: Build release binaries, third-party licenses, and .deb packages
         run: |
           cargo build --release --workspace
+          python3 scripts/generate-third-party-licenses.py \
+            --target x86_64-unknown-linux-gnu \
+            -o target/release/THIRD_PARTY_LICENSES.txt
           cargo deb -p fullstack-gtk --no-build
           cargo deb -p fullstack-cli --no-build
 
@@ -99,7 +105,8 @@ jobs:
             "./usr/bin/fullstack" \
             "./usr/share/applications/io.github.jtdubs.fullstack.desktop" \
             "./usr/share/icons/hicolor/scalable/apps/io.github.jtdubs.fullstack.svg" \
-            "./usr/share/man/man1/fullstack.1"
+            "./usr/share/man/man1/fullstack.1" \
+            "./usr/share/doc/fullstack/THIRD_PARTY_LICENSES.txt"
           do
             if ! grep -Fq "$expected" <<< "$GUI_CONTENTS"; then
               echo "error: missing expected file in $GUI_DEB: $expected" >&2
@@ -113,7 +120,8 @@ jobs:
           echo "$CLI_CONTENTS"
           for expected in \
             "./usr/bin/fscalc" \
-            "./usr/share/man/man1/fscalc.1"
+            "./usr/share/man/man1/fscalc.1" \
+            "./usr/share/doc/fscalc/THIRD_PARTY_LICENSES.txt"
           do
             if ! grep -Fq "$expected" <<< "$CLI_CONTENTS"; then
               echo "error: missing expected file in $CLI_DEB: $expected" >&2

@@ -31,4 +31,5 @@ assets = [
     ["target/release/fscalc", "usr/bin/fscalc", "755"],
     ["../../docs/man/fscalc.1", "usr/share/man/man1/fscalc.1", "644"],
     ["../../README.md", "usr/share/doc/fscalc/README.md", "644"],
+    ["target/release/THIRD_PARTY_LICENSES.txt", "usr/share/doc/fscalc/THIRD_PARTY_LICENSES.txt", "644"],
 ]

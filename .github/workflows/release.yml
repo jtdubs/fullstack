@@ -74,18 +74,24 @@ jobs:
         with:
           prefix-key: release-${{ matrix.target }}
 
-      - name: Install cargo-deb
-        uses: taiki-e/install-action@cargo-deb
+      - name: Install cargo-deb and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-deny
 
       - name: Run pre-release verification suite
         run: |
           cargo fmt --all -- --check
+          cargo deny check licenses
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Build release binaries and .deb packages
+      - name: Build release binaries, third-party licenses, and .deb packages
         run: |
           cargo build --release --workspace
+          python3 scripts/generate-third-party-licenses.py \
+            --target "${{ matrix.target }}" \
+            -o target/release/THIRD_PARTY_LICENSES.txt
           cargo deb -p fullstack-gtk --no-build
           cargo deb -p fullstack-cli --no-build
 
@@ -96,8 +102,10 @@ jobs:
           CLI_DEB="$(ls target/debian/fscalc_*.deb)"
           dpkg-deb --info "$GUI_DEB"
           dpkg-deb --contents "$GUI_DEB" | grep -Fq "./usr/bin/fullstack"
+          dpkg-deb --contents "$GUI_DEB" | grep -Fq "./usr/share/doc/fullstack/THIRD_PARTY_LICENSES.txt"
           dpkg-deb --info "$CLI_DEB"
           dpkg-deb --contents "$CLI_DEB" | grep -Fq "./usr/bin/fscalc"
+          dpkg-deb --contents "$CLI_DEB" | grep -Fq "./usr/share/doc/fscalc/THIRD_PARTY_LICENSES.txt"
 
       - name: Assemble architecture release artifacts
         run: |
@@ -108,7 +116,7 @@ jobs:
           STAGE_DIR="dist/fullstack-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/man/man1" "$STAGE_DIR/assets"
           cp target/release/fullstack target/release/fscalc "$STAGE_DIR/bin/"
-          cp LICENSE README.md "$STAGE_DIR/"
+          cp LICENSE README.md target/release/THIRD_PARTY_LICENSES.txt "$STAGE_DIR/"
           cp -r contrib "$STAGE_DIR/contrib"
           cp assets/fullstack.svg "$STAGE_DIR/assets/"
           cp docs/man/fullstack.1 docs/man/fscalc.1 "$STAGE_DIR/man/man1/"
