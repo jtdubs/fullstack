@@ -1,0 +1,80 @@
+/* Custom styling for fullstack documentation (keycaps, callouts, hero, brand mark) */
+
+kbd {
+    display: inline-block;
+    padding: 0.12em 0.48em;
+    font-size: 0.85em;
+    font-family: var(--mono-font);
+    line-height: 1.35;
+    color: var(--fg);
+    background-color: var(--quote-bg);
+    border: 1px solid var(--table-border-color);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    box-shadow: inset 0 -1px 0 var(--table-border-color);
+    vertical-align: baseline;
+}
+
+.callout {
+    margin: 1.25rem 0;
+    padding: 0.9rem 1.1rem;
+    border-left: 4px solid #81A1C1;
+    background-color: var(--quote-bg);
+    border-radius: 0 6px 6px 0;
+}
+
+.callout-tip {
+    border-left-color: #A3BE8C;
+}
+
+.callout-warn {
+    border-left-color: #EBCB8B;
+}
+
+.callout p:last-child {
+    margin-bottom: 0;
+}
+
+/* Brand mark in mdBook top bar and landing hero */
+.menu-title {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+}
+
+.menu-title::before {
+    content: "";
+    display: inline-block;
+    width: 1.15em;
+    height: 1.15em;
+    background: url("../favicon.svg") center / contain no-repeat;
+    flex-shrink: 0;
+}
+
+.fs-hero {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    margin: 0.5rem 0 1.5rem;
+}
+
+.fs-hero img {
+    flex-shrink: 0;
+}
+
+.fs-hero h1 {
+    margin: 0 0 0.35rem;
+}
+
+.fs-hero p {
+    margin: 0;
+}
+
+.fs-screenshot {
+    display: block;
+    margin: 1.5rem auto;
+    max-width: 440px;
+    width: 100%;
+    border-radius: 8px;
+}

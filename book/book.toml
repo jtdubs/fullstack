@@ -1,0 +1,28 @@
+[book]
+title = "fullstack"
+description = "A minimal, command-driven RPN calculator with first-class dimensional units — GUI and CLI."
+authors = ["jtdubs"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+mathjax-support = true
+git-repository-url = "https://github.com/jtdubs/fullstack"
+edit-url-template = "https://github.com/jtdubs/fullstack/edit/main/book/{path}"
+additional-css = ["theme/custom.css"]
+site-url = "/fullstack/"
+
+[output.html.fold]
+enable = true
+level = 1
+
+[output.html.search]
+enable = true
+limit-results = 25
+teaser-word-count = 30

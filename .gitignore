@@ -1,5 +1,6 @@
 /target
 .worktrees/
+book/book/
 **/*.rs.bk
 *.swp
 *.swo

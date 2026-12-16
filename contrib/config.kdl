@@ -31,7 +31,7 @@ session {
     max-history 500
 }
 
-// Optional user-defined macros (also definable in-session via `[body] 'name sto`):
+// Optional user-defined macros (also definable in-session via `{body} 'name sto`):
 // macros {
 //     par "inv swap inv + inv"
 //     c2f "degC * degF to"

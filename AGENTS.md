@@ -10,9 +10,10 @@ with no touchscreen button pad.
 
 Core capabilities:
 - **Multi-word line evaluation** (`5 3 + 2 *` + Enter → `16`), with atomic rollback on error.
-- **First-class units & macros** using a pure 5-type stack model (`Scalar`, `Quantity`, `Unit`,
-  `Ident`, `Block`), `*`/`/` unit attachment, optional glued literals (`3ft`), postfix `to`
-  conversion, `scalar` stripping, `simplify` / `si` canonicalization, and `[ ... ]` quoted blocks.
+- **First-class units, blocks & lists** using a pure 7-type stack model (`Scalar`, `Complex`,
+  `Quantity`, `Unit`, `Ident`, `Block`, `List`), `*`/`/` unit attachment, optional glued literals
+  (`3ft`), postfix `to` conversion, `scalar` stripping, `simplify` / `si` canonicalization,
+  `{ ... }` quoted blocks/macros, and `[ ... ]` 1D lists/vectors.
 
 ## Essential References
 

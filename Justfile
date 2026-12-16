@@ -82,3 +82,12 @@ deb: build-release
     just licenses
     cargo deb -p fullstack-gtk --no-build
     cargo deb -p fullstack-cli --no-build
+
+book:
+    mdbook build book
+
+book-serve:
+    mdbook serve book --open
+
+book-test:
+    cargo test -p fullstack-cli --test book_examples
