@@ -4,6 +4,7 @@ use std::hash::BuildHasher;
 
 use dashu_int::UBig;
 
+use super::lists::{self, broadcast_binary, broadcast_unary, eval_list_literal, pop_list};
 use super::{AngleMode, EvalCtx, Value};
 use crate::complex::Complex;
 use crate::error::CalcError;
@@ -48,6 +49,11 @@ pub(super) fn apply_token(ctx: &mut EvalCtx<'_>, token: Token) -> Result<(), Cal
         }
         Token::Block(body) => {
             ctx.stack.push(Value::Block(body));
+            Ok(())
+        }
+        Token::List(inner) => {
+            let list = eval_list_literal(ctx, inner)?;
+            ctx.stack.push(list);
             Ok(())
         }
         Token::VarRecall(name) => {
@@ -103,7 +109,7 @@ fn eval_block(ctx: &mut EvalCtx<'_>, body: &str) -> Result<(), CalcError> {
     Ok(())
 }
 
-fn pop1(stack: &mut Vec<Value>, op: &str) -> Result<Value, CalcError> {
+pub(super) fn pop1(stack: &mut Vec<Value>, op: &str) -> Result<Value, CalcError> {
     stack.pop().ok_or_else(|| CalcError::StackUnderflow {
         op: op.to_string(),
         needed: 1,
@@ -111,7 +117,7 @@ fn pop1(stack: &mut Vec<Value>, op: &str) -> Result<Value, CalcError> {
     })
 }
 
-fn pop2(stack: &mut Vec<Value>, op: &str) -> Result<(Value, Value), CalcError> {
+pub(super) fn pop2(stack: &mut Vec<Value>, op: &str) -> Result<(Value, Value), CalcError> {
     if stack.len() < 2 {
         return Err(CalcError::StackUnderflow {
             op: op.to_string(),
@@ -228,10 +234,61 @@ fn saves_last_x(cmd: &Command) -> bool {
             | Command::Scalar
             | Command::Simplify
             | Command::Si
+            | Command::Dot
+            | Command::Cross
+            | Command::Mag
+            | Command::Normalize
+            | Command::Len
+            | Command::Nth
+            | Command::Slice
+            | Command::Concat
+            | Command::Append
+            | Command::RevList
+            | Command::Sort
+            | Command::CumSum
+            | Command::Diff
+            | Command::Map
+            | Command::Filter
+            | Command::Fold
+            | Command::Reduce
+    )
+}
+
+fn is_disallowed_in_pure_ctx(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::Store
+            | Command::Del
+            | Command::Vars
+            | Command::Undo
+            | Command::Redo
+            | Command::Clear
+            | Command::Norm
+            | Command::Fix
+            | Command::Sci
+            | Command::Eng
+            | Command::Frac
+            | Command::Mixed
+            | Command::Rat
+            | Command::Mrat
+            | Command::Sep
+            | Command::Hex
+            | Command::Bin
+            | Command::Oct
+            | Command::Dec
+            | Command::DegMode
+            | Command::RadMode
+            | Command::GradMode
     )
 }
 
 fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
+    if ctx.read_only && is_disallowed_in_pure_ctx(&cmd) {
+        return Err(CalcError::InvalidOperation(
+            "state-mutating and mode commands are not allowed inside a list literal or pure block"
+                .into(),
+        ));
+    }
     let tracks_last_x = saves_last_x(&cmd);
     let saved_x = if tracks_last_x && ctx.call_depth == 0 {
         ctx.stack.last().cloned()
@@ -280,16 +337,16 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Neg => {
             let v = pop1(stack, "neg")?;
-            let out = match v {
-                Value::Scalar(n) => Value::Scalar(n.neg()),
-                Value::Complex(z) => Value::from_complex(z.neg()),
-                Value::Quantity(n, u) => Value::Quantity(n.neg(), u),
-                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n.neg())),
+                Value::Complex(z) => Ok(Value::from_complex(z.neg())),
+                Value::Quantity(n, u) => Ok(Value::Quantity(n.neg(), u)),
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+                    Err(CalcError::InvalidOperation(
                         "cannot negate a bare unit, identifier, or block".into(),
-                    ));
+                    ))
                 }
-            };
+            })?;
             stack.push(out);
         }
         Command::Inv => {
@@ -306,29 +363,30 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Abs => {
             let v = pop1(stack, "abs")?;
-            let out = match v {
-                Value::Scalar(n) => Value::Scalar(n.abs()),
-                Value::Complex(z) => Value::Scalar(z.abs()?),
-                Value::Quantity(n, u) => Value::Quantity(n.abs(), u),
-                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n.abs())),
+                Value::Complex(z) => Ok(Value::Scalar(z.abs()?)),
+                Value::Quantity(n, u) => Ok(Value::Quantity(n.abs(), u)),
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+                    Err(CalcError::InvalidOperation(
                         "cannot take abs of a bare unit, identifier, or block".into(),
-                    ));
+                    ))
                 }
-            };
+            })?;
             stack.push(out);
         }
         Command::Sign => {
             let v = pop1(stack, "sign")?;
-            let out = match v {
-                Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n.signum()),
-                Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
-                        "cannot take sign of a complex number, bare unit, identifier, or block"
-                            .into(),
-                    ));
-                }
-            };
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) | Value::Quantity(n, _) => Ok(Value::Scalar(n.signum())),
+                Value::Complex(_)
+                | Value::Unit(_)
+                | Value::Ident(_)
+                | Value::Block(_)
+                | Value::List(_) => Err(CalcError::InvalidOperation(
+                    "cannot take sign of a complex number, bare unit, identifier, or block".into(),
+                )),
+            })?;
             stack.push(out);
         }
         Command::Sin => apply_trig(stack, ctx.angle_mode, "sin", Number::sin, Complex::sin)?,
@@ -463,8 +521,11 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::BitXor => apply_bitwise_bin(stack, "xor", |a, b| a ^ b)?,
         Command::BitNot => {
             let v = pop1(stack, "not")?;
-            let a = require_int_i128(v, "not")?;
-            stack.push(Value::Scalar(Number::from_i128(!a)));
+            let out = broadcast_unary(v, &|v| {
+                let a = require_int_i128(v, "not")?;
+                Ok(Value::Scalar(Number::from_i128(!a)))
+            })?;
+            stack.push(out);
         }
         Command::Shl => apply_bitwise_shift(stack, "shl", false)?,
         Command::Shr => apply_bitwise_shift(stack, "shr", true)?,
@@ -678,7 +739,7 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 Value::Block(body) => body,
                 _ => {
                     return Err(CalcError::InvalidOperation(
-                        "`eval` expects a block (e.g. `[2 *]`) on top of the stack".into(),
+                        "`eval` expects a block (e.g. `{2 *}`) on top of the stack".into(),
                     ));
                 }
             };
@@ -686,49 +747,64 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             return Ok(());
         }
         Command::Sum => {
-            if stack.is_empty() {
-                return Err(CalcError::StackUnderflow {
-                    op: "sum".into(),
-                    needed: 1,
-                    available: 0,
-                });
-            }
-            let mut items = stack.drain(..);
-            let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
+            let list = pop_list(stack, "sum")?;
+            if list.is_empty() {
                 return Err(CalcError::InvalidOperation(
-                    "cannot sum a bare Unit, identifier, or block".into(),
+                    "`sum` requires a non-empty list".into(),
+                ));
+            }
+            let mut items = list.into_iter();
+            let mut acc = items.next().expect("non-empty");
+            if matches!(
+                acc,
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_)
+            ) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot sum a bare Unit, identifier, block, or nested list".into(),
                 ));
             }
             for item in items {
+                if matches!(item, Value::List(_)) {
+                    return Err(CalcError::InvalidOperation(
+                        "cannot sum a nested list".into(),
+                    ));
+                }
                 acc = eval_add_sub(acc, item, false)?;
             }
             stack.push(acc);
         }
         Command::Mean => {
-            if stack.is_empty() {
-                return Err(CalcError::StackUnderflow {
-                    op: "mean".into(),
-                    needed: 1,
-                    available: 0,
-                });
-            }
-            let count = Number::from_usize(stack.len());
-            let mut items = stack.drain(..);
-            let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
+            let list = pop_list(stack, "mean")?;
+            if list.is_empty() {
                 return Err(CalcError::InvalidOperation(
-                    "cannot compute mean of a bare Unit, identifier, or block".into(),
+                    "`mean` requires a non-empty list".into(),
+                ));
+            }
+            let count = Number::from_usize(list.len());
+            let mut items = list.into_iter();
+            let mut acc = items.next().expect("non-empty");
+            if matches!(
+                acc,
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_)
+            ) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot compute mean of a bare Unit, identifier, block, or nested list".into(),
                 ));
             }
             for item in items {
+                if matches!(item, Value::List(_)) {
+                    return Err(CalcError::InvalidOperation(
+                        "cannot compute mean of a nested list".into(),
+                    ));
+                }
                 acc = eval_add_sub(acc, item, false)?;
             }
             let avg = eval_mul_div(acc, Value::Scalar(count), true)?;
             stack.push(avg);
         }
         Command::Min => {
-            let (nums, unit) = collect_compatible_values(stack, "smin", 1)?;
+            let list = pop_list(stack, "smin")?;
+            let (nums, unit) = collect_compatible_values(list, "smin", 1)?;
             let val = nums
                 .into_iter()
                 .min_by(Number::cmp_numeric)
@@ -736,7 +812,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(wrap_stat_value(val, unit));
         }
         Command::Max => {
-            let (nums, unit) = collect_compatible_values(stack, "smax", 1)?;
+            let list = pop_list(stack, "smax")?;
+            let (nums, unit) = collect_compatible_values(list, "smax", 1)?;
             let val = nums
                 .into_iter()
                 .max_by(Number::cmp_numeric)
@@ -744,7 +821,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(wrap_stat_value(val, unit));
         }
         Command::Median => {
-            let (mut nums, unit) = collect_compatible_values(stack, "median", 1)?;
+            let list = pop_list(stack, "median")?;
+            let (mut nums, unit) = collect_compatible_values(list, "median", 1)?;
             nums.sort_by(Number::cmp_numeric);
             let mid = nums.len() / 2;
             let med = if nums.len() % 2 == 1 {
@@ -757,24 +835,31 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(wrap_stat_value(med, unit));
         }
         Command::Prod => {
-            if stack.is_empty() {
-                return Err(CalcError::StackUnderflow {
-                    op: "prod".into(),
-                    needed: 1,
-                    available: 0,
-                });
-            }
-            let mut items = stack.drain(..);
-            let mut acc = items.next().expect("non-empty");
-            if matches!(acc, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
+            let list = pop_list(stack, "prod")?;
+            if list.is_empty() {
                 return Err(CalcError::InvalidOperation(
-                    "cannot compute product of a bare Unit, identifier, or block".into(),
+                    "`prod` requires a non-empty list".into(),
+                ));
+            }
+            let mut items = list.into_iter();
+            let mut acc = items.next().expect("non-empty");
+            if matches!(
+                acc,
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_)
+            ) {
+                return Err(CalcError::InvalidOperation(
+                    "cannot compute product of a bare Unit, identifier, block, or nested list"
+                        .into(),
                 ));
             }
             for item in items {
-                if matches!(item, Value::Unit(_) | Value::Ident(_) | Value::Block(_)) {
+                if matches!(
+                    item,
+                    Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_)
+                ) {
                     return Err(CalcError::InvalidOperation(
-                        "cannot compute product of a bare Unit, identifier, or block".into(),
+                        "cannot compute product of a bare Unit, identifier, block, or nested list"
+                            .into(),
                     ));
                 }
                 acc = eval_mul_div(acc, item, false)?;
@@ -782,7 +867,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(acc);
         }
         Command::Stdev => {
-            let (nums, unit) = collect_compatible_values(stack, "stdev", 2)?;
+            let list = pop_list(stack, "stdev")?;
+            let (nums, unit) = collect_compatible_values(list, "stdev", 2)?;
             if let Some(ref u) = unit {
                 reject_affine_temp(u, "stdev")?;
             }
@@ -791,7 +877,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(wrap_stat_value(sd, unit));
         }
         Command::Pstdev => {
-            let (nums, unit) = collect_compatible_values(stack, "pstdev", 1)?;
+            let list = pop_list(stack, "pstdev")?;
+            let (nums, unit) = collect_compatible_values(list, "pstdev", 1)?;
             if let Some(ref u) = unit {
                 reject_affine_temp(u, "pstdev")?;
             }
@@ -800,7 +887,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(wrap_stat_value(sd, unit));
         }
         Command::Var => {
-            let (nums, unit) = collect_compatible_values(stack, "var", 2)?;
+            let list = pop_list(stack, "var")?;
+            let (nums, unit) = collect_compatible_values(list, "var", 2)?;
             if let Some(ref u) = unit {
                 reject_affine_temp(u, "var")?;
             }
@@ -819,7 +907,8 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(out);
         }
         Command::Pvar => {
-            let (nums, unit) = collect_compatible_values(stack, "pvar", 1)?;
+            let list = pop_list(stack, "pvar")?;
+            let (nums, unit) = collect_compatible_values(list, "pvar", 1)?;
             if let Some(ref u) = unit {
                 reject_affine_temp(u, "pvar")?;
             }
@@ -980,54 +1069,52 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                     ));
                 }
             };
-            let out = match lhs {
+            let out = broadcast_unary(lhs, &|v| match v {
                 Value::Quantity(val, src) => {
                     let converted = src.convert_value(&val, &target)?;
-                    Value::Quantity(converted, target)
+                    Ok(Value::Quantity(converted, target.clone()))
                 }
-                Value::Scalar(_) | Value::Complex(_) => {
-                    return Err(CalcError::InvalidOperation(
-                        "cannot convert a dimensionless value; attach a unit with `*` first".into(),
-                    ));
-                }
-                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
+                Value::Scalar(_) | Value::Complex(_) => Err(CalcError::InvalidOperation(
+                    "cannot convert a dimensionless value; attach a unit with `*` first".into(),
+                )),
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+                    Err(CalcError::InvalidOperation(
                         "cannot convert a bare unit, identifier, or block without a numeric value"
                             .into(),
-                    ));
+                    ))
                 }
-            };
+            })?;
             stack.push(out);
         }
         Command::Scalar => {
             let v = pop1(stack, "scalar")?;
-            let out = match v {
-                Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n),
-                Value::Complex(z) => Value::Complex(z),
-                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) | Value::Quantity(n, _) => Ok(Value::Scalar(n)),
+                Value::Complex(z) => Ok(Value::Complex(z)),
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+                    Err(CalcError::InvalidOperation(
                         "cannot strip unit from a bare Unit, identifier, or block".into(),
-                    ));
+                    ))
                 }
-            };
+            })?;
             stack.push(out);
         }
         Command::Simplify => {
             let v = pop1(stack, "simplify")?;
-            let out = match v {
-                Value::Scalar(n) => Value::Scalar(n),
-                Value::Complex(z) => Value::from_complex(z),
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n)),
+                Value::Complex(z) => Ok(Value::from_complex(z)),
                 Value::Quantity(n, u) => {
                     if u.temp_scale.is_some() {
-                        Value::Quantity(n, u)
+                        Ok(Value::Quantity(n, u))
                     } else {
                         let (new_val, new_unit) = u.simplify_quantity(&n)?;
-                        Value::Quantity(new_val, new_unit)
+                        Ok(Value::Quantity(new_val, new_unit))
                     }
                 }
                 Value::Unit(u) => {
                     if u.temp_scale.is_some() {
-                        Value::Unit(u)
+                        Ok(Value::Unit(u))
                     } else {
                         let (factor, new_unit) = u.simplify_quantity(&Number::one())?;
                         if !factor.is_one() {
@@ -1036,34 +1123,32 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                                     .into(),
                             ));
                         }
-                        Value::Unit(new_unit)
+                        Ok(Value::Unit(new_unit))
                     }
                 }
-                Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
-                        "cannot simplify an identifier or block".into(),
-                    ));
-                }
-            };
+                Value::Ident(_) | Value::Block(_) | Value::List(_) => Err(
+                    CalcError::InvalidOperation("cannot simplify an identifier or block".into()),
+                ),
+            })?;
             stack.push(out);
         }
         Command::Si => {
             let v = pop1(stack, "si")?;
-            let out = match v {
-                Value::Scalar(n) => Value::Scalar(n),
-                Value::Complex(z) => Value::from_complex(z),
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n)),
+                Value::Complex(z) => Ok(Value::from_complex(z)),
                 Value::Quantity(n, u) => {
                     let si_unit = UnitExpr::from_si_base(u.dim);
                     let converted = u.convert_value(&n, &si_unit)?;
-                    Value::Quantity(converted, si_unit)
+                    Ok(Value::Quantity(converted, si_unit))
                 }
-                Value::Unit(u) => Value::Unit(UnitExpr::from_si_base(u.dim)),
-                Value::Ident(_) | Value::Block(_) => {
-                    return Err(CalcError::InvalidOperation(
+                Value::Unit(u) => Ok(Value::Unit(UnitExpr::from_si_base(u.dim))),
+                Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+                    Err(CalcError::InvalidOperation(
                         "cannot convert an identifier or block to SI units".into(),
-                    ));
+                    ))
                 }
-            };
+            })?;
             stack.push(out);
         }
 
@@ -1102,13 +1187,22 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             stack.push(Value::Scalar(financial::nper(&r, &pmt, &pv, &fv)?));
         }
         Command::Npv => {
-            let rate_val = pop1(stack, "npv")?;
+            let (cfs_val, rate_val) = pop2(stack, "npv")?;
             let rate = require_real_scalar(rate_val, "npv")?;
-            let cfs = drain_scalar_cash_flows(stack, "npv", 1)?;
+            let items = match cfs_val {
+                Value::List(items) => items,
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`npv` expects a cash-flow list and rate (`[cf0 cf1 ...] r npv`)".into(),
+                    ));
+                }
+            };
+            let cfs = collect_scalar_cash_flows(items, "npv", 1)?;
             stack.push(Value::Scalar(financial::npv(&rate, &cfs)?));
         }
         Command::Irr => {
-            let cfs = drain_scalar_cash_flows(stack, "irr", 2)?;
+            let items = pop_list(stack, "irr")?;
+            let cfs = collect_scalar_cash_flows(items, "irr", 2)?;
             stack.push(Value::Scalar(financial::irr(&cfs)?));
         }
 
@@ -1121,57 +1215,56 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         }
         Command::Re => {
             let v = pop1(stack, "re")?;
-            let out = match v {
-                Value::Scalar(n) => n,
-                Value::Complex(z) => z.re,
-                _ => {
-                    return Err(CalcError::InvalidOperation(
-                        "`re` requires a scalar or complex number".into(),
-                    ));
-                }
-            };
-            stack.push(Value::Scalar(out));
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n)),
+                Value::Complex(z) => Ok(Value::Scalar(z.re)),
+                _ => Err(CalcError::InvalidOperation(
+                    "`re` requires a scalar or complex number".into(),
+                )),
+            })?;
+            stack.push(out);
         }
         Command::Im => {
             let v = pop1(stack, "im")?;
-            let out = match v {
-                Value::Scalar(_) => Number::zero(),
-                Value::Complex(z) => z.im,
-                _ => {
-                    return Err(CalcError::InvalidOperation(
-                        "`im` requires a scalar or complex number".into(),
-                    ));
-                }
-            };
-            stack.push(Value::Scalar(out));
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(_) => Ok(Value::Scalar(Number::zero())),
+                Value::Complex(z) => Ok(Value::Scalar(z.im)),
+                _ => Err(CalcError::InvalidOperation(
+                    "`im` requires a scalar or complex number".into(),
+                )),
+            })?;
+            stack.push(out);
         }
         Command::Conj => {
             let v = pop1(stack, "conj")?;
-            let out = match v {
-                Value::Scalar(n) => Value::Scalar(n),
-                Value::Complex(z) => Value::from_complex(z.conj()),
-                _ => {
-                    return Err(CalcError::InvalidOperation(
-                        "`conj` requires a scalar or complex number".into(),
-                    ));
-                }
-            };
+            let out = broadcast_unary(v, &|v| match v {
+                Value::Scalar(n) => Ok(Value::Scalar(n)),
+                Value::Complex(z) => Ok(Value::from_complex(z.conj())),
+                _ => Err(CalcError::InvalidOperation(
+                    "`conj` requires a scalar or complex number".into(),
+                )),
+            })?;
             stack.push(out);
         }
         Command::Arg => {
             let v = pop1(stack, "arg")?;
-            let z = match v {
-                Value::Scalar(n) => Complex::from_real(n),
-                Value::Complex(z) => z,
-                _ => {
-                    return Err(CalcError::InvalidOperation(
-                        "`arg` requires a scalar or complex number".into(),
-                    ));
-                }
-            };
-            let rad = z.arg()?;
-            let out = snap_trig_zero(from_radians(&rad, ctx.angle_mode)?);
-            stack.push(Value::Scalar(out));
+            let angle_mode = ctx.angle_mode;
+            let out = broadcast_unary(v, &|v| {
+                let z = match v {
+                    Value::Scalar(n) => Complex::from_real(n),
+                    Value::Complex(z) => z,
+                    _ => {
+                        return Err(CalcError::InvalidOperation(
+                            "`arg` requires a scalar or complex number".into(),
+                        ));
+                    }
+                };
+                let rad = z.arg()?;
+                Ok(Value::Scalar(snap_trig_zero(from_radians(
+                    &rad, angle_mode,
+                )?)))
+            })?;
+            stack.push(out);
         }
         Command::Rect => {
             let (re_val, im_val) = pop2(stack, "rect")?;
@@ -1196,6 +1289,31 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             };
             stack.push(Value::from_complex(Complex::from_polar(&r, &rad)?));
         }
+
+        // --- Lists & vectors ---
+        Command::Pack => lists::op_pack(stack),
+        Command::ToList => lists::op_to_list(stack)?,
+        Command::Unpack => lists::op_unpack(stack)?,
+        Command::Dot => lists::op_dot(stack)?,
+        Command::Cross => lists::op_cross(stack)?,
+        Command::Mag => lists::op_mag(stack)?,
+        Command::Normalize => lists::op_normalize(stack)?,
+        Command::Len => lists::op_len(stack)?,
+        Command::Nth => lists::op_nth(stack)?,
+        Command::Slice => lists::op_slice(stack)?,
+        Command::Concat => lists::op_concat(stack)?,
+        Command::Append => lists::op_append(stack)?,
+        Command::RevList => lists::op_rev_list(stack)?,
+        Command::Sort => lists::op_sort(stack)?,
+        Command::CumSum => lists::op_cumsum(stack)?,
+        Command::Diff => lists::op_diff(stack)?,
+        Command::Range => lists::op_range(stack)?,
+        Command::LinSpace => lists::op_linspace(stack)?,
+        Command::Repeat => lists::op_repeat(stack)?,
+        Command::Map => lists::op_map(ctx)?,
+        Command::Filter => lists::op_filter(ctx)?,
+        Command::Fold => lists::op_fold(ctx)?,
+        Command::Reduce => lists::op_reduce(ctx)?,
 
         // --- Constants ---
         Command::Pi => {
@@ -1343,8 +1461,13 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
     Ok(())
 }
 
-fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError> {
+pub(super) fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError> {
     let op = if is_sub { "subtract" } else { "add" };
+    if matches!(lhs, Value::List(_)) || matches!(rhs, Value::List(_)) {
+        return broadcast_binary(lhs, rhs, if is_sub { "-" } else { "+" }, &|a, b| {
+            eval_add_sub(a, b, is_sub)
+        });
+    }
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => {
             let res = if is_sub {
@@ -1432,13 +1555,15 @@ fn eval_add_sub(lhs: Value, rhs: Value, is_sub: bool) -> Result<Value, CalcError
         | (Value::Ident(_), _)
         | (_, Value::Ident(_))
         | (Value::Block(_), _)
-        | (_, Value::Block(_)) => Err(CalcError::InvalidOperation(format!(
+        | (_, Value::Block(_))
+        | (Value::List(_), _)
+        | (_, Value::List(_)) => Err(CalcError::InvalidOperation(format!(
             "cannot {op} a bare Unit, identifier, or block"
         ))),
     }
 }
 
-fn reject_affine_temp(u: &UnitExpr, op: &str) -> Result<(), CalcError> {
+pub(super) fn reject_affine_temp(u: &UnitExpr, op: &str) -> Result<(), CalcError> {
     if u.is_affine_temp() {
         return Err(CalcError::InvalidOperation(format!(
             "cannot {op} affine temperature `{u}`; convert to K or strip units"
@@ -1447,8 +1572,13 @@ fn reject_affine_temp(u: &UnitExpr, op: &str) -> Result<(), CalcError> {
     Ok(())
 }
 
-fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError> {
+pub(super) fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError> {
     let op = if is_div { "divide" } else { "multiply" };
+    if matches!(lhs, Value::List(_)) || matches!(rhs, Value::List(_)) {
+        return broadcast_binary(lhs, rhs, if is_div { "/" } else { "*" }, &|a, b| {
+            eval_mul_div(a, b, is_div)
+        });
+    }
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => {
             let res = if is_div {
@@ -1597,7 +1727,9 @@ fn eval_mul_div(lhs: Value, rhs: Value, is_div: bool) -> Result<Value, CalcError
         (Value::Ident(_), _)
         | (_, Value::Ident(_))
         | (Value::Block(_), _)
-        | (_, Value::Block(_)) => Err(CalcError::InvalidOperation(format!(
+        | (_, Value::Block(_))
+        | (Value::List(_), _)
+        | (_, Value::List(_)) => Err(CalcError::InvalidOperation(format!(
             "cannot {op} an identifier or block"
         ))),
     }
@@ -1611,6 +1743,9 @@ fn scale_ratio(val: &Number, num: &Number, den: &Number) -> Result<Number, CalcE
 }
 
 fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
+    if matches!(lhs, Value::List(_)) || matches!(rhs, Value::List(_)) {
+        return broadcast_binary(lhs, rhs, "^", &eval_pow);
+    }
     match (lhs, rhs) {
         (Value::Scalar(base), Value::Scalar(exp)) => match base.pow(&exp) {
             Ok(val) => Ok(Value::Scalar(val)),
@@ -1651,14 +1786,19 @@ fn eval_pow(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
         (Value::Unit(_) | Value::Quantity(_, _), _) => Err(CalcError::InvalidOperation(
             "unit/quantity exponent must be a real integer scalar".into(),
         )),
-        (Value::Ident(_) | Value::Block(_), _) => Err(CalcError::InvalidOperation(
-            "cannot raise an identifier or block to a power".into(),
+        (Value::Ident(_) | Value::Block(_) | Value::List(_), _) => Err(
+            CalcError::InvalidOperation("cannot raise an identifier or block to a power".into()),
+        ),
+        (
+            _,
+            Value::Unit(_)
+            | Value::Quantity(_, _)
+            | Value::Ident(_)
+            | Value::Block(_)
+            | Value::List(_),
+        ) => Err(CalcError::InvalidOperation(
+            "exponent must be a dimensionless scalar or complex number".into(),
         )),
-        (_, Value::Unit(_) | Value::Quantity(_, _) | Value::Ident(_) | Value::Block(_)) => {
-            Err(CalcError::InvalidOperation(
-                "exponent must be a dimensionless scalar or complex number".into(),
-            ))
-        }
     }
 }
 
@@ -1674,6 +1814,9 @@ fn require_int_exp(exp: &Number) -> Result<i8, CalcError> {
 }
 
 fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
+    if matches!(lhs, Value::List(_)) || matches!(rhs, Value::List(_)) {
+        return broadcast_binary(lhs, rhs, "%", &eval_mod);
+    }
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => Ok(Value::Scalar(a.checked_rem(&b)?)),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
@@ -1696,8 +1839,8 @@ fn eval_mod(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
     }
 }
 
-fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
-    match v {
+pub(super) fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
+    broadcast_unary(v, &|v| match v {
         Value::Scalar(n) => {
             if n.is_negative() {
                 Ok(Value::from_complex(Complex::from_imag(n.neg().sqrt()?)))
@@ -1722,10 +1865,10 @@ fn eval_sqrt(v: Value) -> Result<Value, CalcError> {
             }
             Ok(Value::Unit(new_u))
         }
-        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+        Value::Ident(_) | Value::Block(_) | Value::List(_) => Err(CalcError::InvalidOperation(
             "cannot take sqrt of an identifier or block".into(),
         )),
-    }
+    })
 }
 
 /// Snap tiny trig/inverse-trig residual noise (e.g. `sin(pi) ≈ 1e-77`) to exact 0.
@@ -1771,28 +1914,25 @@ fn apply_trig(
     complex_fn: fn(&Complex) -> Result<Complex, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    match v {
-        Value::Complex(z) => {
-            stack.push(Value::from_complex(complex_fn(&z)?));
-            Ok(())
-        }
+    let out = broadcast_unary(v, &|v| match v {
+        Value::Complex(z) => Ok(Value::from_complex(complex_fn(&z)?)),
         Value::Scalar(n) => {
             let rad = to_radians(&n, angle_mode)?;
             let res = snap_trig_zero(real_fn(&rad)?);
-            stack.push(Value::Scalar(res));
-            Ok(())
+            Ok(Value::Scalar(res))
         }
         Value::Quantity(n, u) if u.dim == Dimension::ANGLE => {
             let rad_unit = UnitExpr::from_si_base(Dimension::ANGLE);
             let rad = u.convert_value(&n, &rad_unit)?;
             let res = snap_trig_zero(real_fn(&rad)?);
-            stack.push(Value::Scalar(res));
-            Ok(())
+            Ok(Value::Scalar(res))
         }
         _ => Err(CalcError::InvalidOperation(format!(
             "`{op}` requires a scalar, complex number, or angle quantity"
         ))),
-    }
+    })?;
+    stack.push(out);
+    Ok(())
 }
 
 fn apply_inv_trig(
@@ -1804,31 +1944,31 @@ fn apply_inv_trig(
     promote_on_domain_err: bool,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    match v {
+    let out = broadcast_unary(v, &|v| match v {
         Value::Scalar(n) => match real_fn(&n) {
             Ok(rad) => {
                 let out = snap_trig_zero(from_radians(&rad, angle_mode)?);
-                stack.push(Value::Scalar(out));
+                Ok(Value::Scalar(out))
             }
             Err(CalcError::MathDomainError(_)) if promote_on_domain_err => {
                 let z = complex_fn(&Complex::from_real(n))?;
-                stack.push(Value::from_complex(z));
+                Ok(Value::from_complex(z))
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         },
-        Value::Complex(z) => {
-            stack.push(Value::from_complex(complex_fn(&z)?));
-        }
-        _ => {
-            return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a dimensionless scalar or complex number"
-            )));
-        }
-    }
+        Value::Complex(z) => Ok(Value::from_complex(complex_fn(&z)?)),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires a dimensionless scalar or complex number"
+        ))),
+    })?;
+    stack.push(out);
     Ok(())
 }
 
 fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcError> {
+    if matches!(y, Value::List(_)) || matches!(x, Value::List(_)) {
+        return broadcast_binary(y, x, "atan2", &|a, b| eval_atan2(a, b, angle_mode));
+    }
     let (yn, xn) = match (y, x) {
         (Value::Scalar(a), Value::Scalar(b)) => (a, b),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
@@ -1856,6 +1996,9 @@ fn eval_atan2(y: Value, x: Value, angle_mode: AngleMode) -> Result<Value, CalcEr
 }
 
 fn eval_hypot(lhs: Value, rhs: Value) -> Result<Value, CalcError> {
+    if matches!(lhs, Value::List(_)) || matches!(rhs, Value::List(_)) {
+        return broadcast_binary(lhs, rhs, "hypot", &eval_hypot);
+    }
     match (lhs, rhs) {
         (Value::Scalar(a), Value::Scalar(b)) => Ok(Value::Scalar(Number::hypot(&a, &b)?)),
         (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
@@ -1931,7 +2074,7 @@ fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
     a
 }
 
-fn require_int_i128(v: Value, op: &str) -> Result<i128, CalcError> {
+pub(super) fn require_int_i128(v: Value, op: &str) -> Result<i128, CalcError> {
     match v {
         Value::Scalar(d) if d.is_integer() => d.to_i128_exact().ok_or(CalcError::Overflow),
         _ => Err(CalcError::InvalidOperation(format!(
@@ -1946,37 +2089,42 @@ fn apply_bitwise_bin(
     f: fn(i128, i128) -> i128,
 ) -> Result<(), CalcError> {
     let (lhs, rhs) = pop2(stack, op)?;
-    let a = require_int_i128(lhs, op)?;
-    let b = require_int_i128(rhs, op)?;
-    stack.push(Value::Scalar(Number::from_i128(f(a, b))));
+    let out = broadcast_binary(lhs, rhs, op, &|l, r| {
+        let a = require_int_i128(l, op)?;
+        let b = require_int_i128(r, op)?;
+        Ok(Value::Scalar(Number::from_i128(f(a, b))))
+    })?;
+    stack.push(out);
     Ok(())
 }
 
 fn apply_int_transform(
     stack: &mut Vec<Value>,
     op: &str,
-    f: impl FnOnce(i128) -> Result<i128, CalcError>,
+    f: impl Fn(i128) -> Result<i128, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    let a = require_int_i128(v, op)?;
-    let res = f(a)?;
-    stack.push(Value::Scalar(Number::from_i128(res)));
+    let out = broadcast_unary(v, &|v| {
+        let a = require_int_i128(v, op)?;
+        let res = f(a)?;
+        Ok(Value::Scalar(Number::from_i128(res)))
+    })?;
+    stack.push(out);
     Ok(())
 }
 
 fn collect_compatible_values(
-    stack: &mut Vec<Value>,
+    list: Vec<Value>,
     op: &'static str,
     min_items: usize,
 ) -> Result<(Vec<Number>, Option<UnitExpr>), CalcError> {
-    if stack.len() < min_items {
-        return Err(CalcError::StackUnderflow {
-            op: op.to_string(),
-            needed: min_items,
-            available: stack.len(),
-        });
+    if list.len() < min_items {
+        return Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires a list with at least {min_items} element(s) (got {})",
+            list.len()
+        )));
     }
-    let mut items = stack.drain(..);
+    let mut items = list.into_iter();
     let first = items.next().expect("non-empty");
     match first {
         Value::Scalar(n) => {
@@ -1992,9 +2140,13 @@ fn collect_compatible_values(
                             rhs: u.dim,
                         });
                     }
-                    Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                    Value::Complex(_)
+                    | Value::Unit(_)
+                    | Value::Ident(_)
+                    | Value::Block(_)
+                    | Value::List(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
+                            "cannot compute `{op}` of a complex number, bare Unit, identifier, block, or nested list"
                         )));
                     }
                 }
@@ -2023,18 +2175,22 @@ fn collect_compatible_values(
                             rhs: Dimension::ZERO,
                         });
                     }
-                    Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                    Value::Complex(_)
+                    | Value::Unit(_)
+                    | Value::Ident(_)
+                    | Value::Block(_)
+                    | Value::List(_) => {
                         return Err(CalcError::InvalidOperation(format!(
-                            "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
+                            "cannot compute `{op}` of a complex number, bare Unit, identifier, block, or nested list"
                         )));
                     }
                 }
             }
             Ok((nums, Some(u0)))
         }
-        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
             Err(CalcError::InvalidOperation(format!(
-                "cannot compute `{op}` of a complex number, bare Unit, identifier, or block"
+                "cannot compute `{op}` of a complex number, bare Unit, identifier, block, or nested list"
             )))
         }
     }
@@ -2070,37 +2226,40 @@ fn compute_variance(nums: &[Number], sample: bool) -> Result<Number, CalcError> 
 
 fn apply_bitwise_shift(stack: &mut Vec<Value>, op: &str, is_right: bool) -> Result<(), CalcError> {
     let (lhs, rhs) = pop2(stack, op)?;
-    let a = require_int_i128(lhs, op)?;
-    let shift = match rhs {
-        Value::Scalar(d) if d.is_integer() && !d.is_negative() => d
-            .to_u64_exact()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or(CalcError::Overflow)?,
-        _ => {
-            return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a non-negative integer shift count"
-            )));
-        }
-    };
-    let res = if is_right {
-        if shift >= 128 {
-            if a < 0 { -1 } else { 0 }
+    let out = broadcast_binary(lhs, rhs, op, &|l, r| {
+        let a = require_int_i128(l, op)?;
+        let shift = match r {
+            Value::Scalar(d) if d.is_integer() && !d.is_negative() => d
+                .to_u64_exact()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or(CalcError::Overflow)?,
+            _ => {
+                return Err(CalcError::InvalidOperation(format!(
+                    "`{op}` requires a non-negative integer shift count"
+                )));
+            }
+        };
+        let res = if is_right {
+            if shift >= 128 {
+                if a < 0 { -1 } else { 0 }
+            } else {
+                a >> shift
+            }
+        } else if a == 0 {
+            0
         } else {
-            a >> shift
-        }
-    } else if a == 0 {
-        0
-    } else {
-        if shift >= 96 {
-            return Err(CalcError::Overflow);
-        }
-        let shifted = a.checked_shl(shift).ok_or(CalcError::Overflow)?;
-        if (shifted >> shift) != a {
-            return Err(CalcError::Overflow);
-        }
-        shifted
-    };
-    stack.push(Value::Scalar(Number::from_i128(res)));
+            if shift >= 96 {
+                return Err(CalcError::Overflow);
+            }
+            let shifted = a.checked_shl(shift).ok_or(CalcError::Overflow)?;
+            if (shifted >> shift) != a {
+                return Err(CalcError::Overflow);
+            }
+            shifted
+        };
+        Ok(Value::Scalar(Number::from_i128(res)))
+    })?;
+    stack.push(out);
     Ok(())
 }
 
@@ -2112,24 +2271,21 @@ fn apply_analytic_unary(
     promote_on_domain_err: bool,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    match v {
+    let out = broadcast_unary(v, &|v| match v {
         Value::Scalar(n) => match real_fn(&n) {
-            Ok(res) => stack.push(Value::Scalar(res)),
+            Ok(res) => Ok(Value::Scalar(res)),
             Err(CalcError::MathDomainError(_)) if promote_on_domain_err => {
                 let z = complex_fn(&Complex::from_real(n))?;
-                stack.push(Value::from_complex(z));
+                Ok(Value::from_complex(z))
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         },
-        Value::Complex(z) => {
-            stack.push(Value::from_complex(complex_fn(&z)?));
-        }
-        _ => {
-            return Err(CalcError::InvalidOperation(format!(
-                "`{op}` requires a dimensionless scalar or complex number"
-            )));
-        }
-    }
+        Value::Complex(z) => Ok(Value::from_complex(complex_fn(&z)?)),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires a dimensionless scalar or complex number"
+        ))),
+    })?;
+    stack.push(out);
     Ok(())
 }
 
@@ -2139,15 +2295,15 @@ fn apply_rounding(
     f: fn(&Number) -> Result<Number, CalcError>,
 ) -> Result<(), CalcError> {
     let v = pop1(stack, op)?;
-    let out = match v {
-        Value::Scalar(n) => Value::Scalar(f(&n)?),
-        Value::Quantity(n, u) => Value::Quantity(f(&n)?, u),
-        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
-            return Err(CalcError::InvalidOperation(format!(
+    let out = broadcast_unary(v, &|v| match v {
+        Value::Scalar(n) => Ok(Value::Scalar(f(&n)?)),
+        Value::Quantity(n, u) => Ok(Value::Quantity(f(&n)?, u)),
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
+            Err(CalcError::InvalidOperation(format!(
                 "cannot `{op}` a complex number, bare Unit, identifier, or block"
-            )));
+            )))
         }
-    };
+    })?;
     stack.push(out);
     Ok(())
 }
@@ -2207,6 +2363,9 @@ fn pop_stack_level(stack: &mut Vec<Value>, op: &str) -> Result<usize, CalcError>
 }
 
 fn eval_pct(base: &Value, pct: Value) -> Result<Value, CalcError> {
+    if matches!(base, Value::List(_)) || matches!(pct, Value::List(_)) {
+        return broadcast_binary(base.clone(), pct, "pct", &|b, p| eval_pct(&b, p));
+    }
     let p = match pct {
         Value::Scalar(n) => n,
         _ => {
@@ -2222,7 +2381,7 @@ fn eval_pct(base: &Value, pct: Value) -> Result<Value, CalcError> {
             reject_affine_temp(u, "pct")?;
             Ok(Value::Quantity(b.checked_mul(&factor)?, u.clone()))
         }
-        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+        Value::Complex(_) | Value::Unit(_) | Value::Ident(_) | Value::Block(_) | Value::List(_) => {
             Err(CalcError::InvalidOperation(
                 "cannot compute `pct` of a complex number, bare unit, identifier, or block".into(),
             ))
@@ -2231,6 +2390,9 @@ fn eval_pct(base: &Value, pct: Value) -> Result<Value, CalcError> {
 }
 
 fn eval_pct_chg(old: Value, new: Value) -> Result<Value, CalcError> {
+    if matches!(old, Value::List(_)) || matches!(new, Value::List(_)) {
+        return broadcast_binary(old, new, "pctchg", &eval_pct_chg);
+    }
     let (a, b) = extract_compatible_pair(old, new, "pctchg")?;
     if a.is_zero() {
         return Err(CalcError::DivisionByZero);
@@ -2241,6 +2403,9 @@ fn eval_pct_chg(old: Value, new: Value) -> Result<Value, CalcError> {
 }
 
 fn eval_pct_tot(total: Value, part: Value) -> Result<Value, CalcError> {
+    if matches!(total, Value::List(_)) || matches!(part, Value::List(_)) {
+        return broadcast_binary(total, part, "pcttot", &eval_pct_tot);
+    }
     let (tot, p) = extract_compatible_pair(total, part, "pcttot")?;
     if tot.is_zero() {
         return Err(CalcError::DivisionByZero);
@@ -2286,7 +2451,7 @@ fn extract_compatible_pair(
 }
 
 fn eval_cbrt(v: Value) -> Result<Value, CalcError> {
-    match v {
+    broadcast_unary(v, &|v| match v {
         Value::Scalar(n) => Ok(Value::Scalar(n.cbrt()?)),
         Value::Complex(z) => Ok(Value::from_complex(z.cbrt()?)),
         Value::Quantity(n, u) => {
@@ -2306,13 +2471,16 @@ fn eval_cbrt(v: Value) -> Result<Value, CalcError> {
             }
             Ok(Value::Unit(new_u))
         }
-        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+        Value::Ident(_) | Value::Block(_) | Value::List(_) => Err(CalcError::InvalidOperation(
             "cannot take cbrt of an identifier or block".into(),
         )),
-    }
+    })
 }
 
 fn eval_logn(x: Value, base: Value) -> Result<Value, CalcError> {
+    if matches!(x, Value::List(_)) || matches!(base, Value::List(_)) {
+        return broadcast_binary(x, base, "logn", &eval_logn);
+    }
     match (x, base) {
         (Value::Scalar(xv), Value::Scalar(bv)) => match xv.log_base(&bv) {
             Ok(res) => Ok(Value::Scalar(res)),
@@ -2388,6 +2556,9 @@ fn eval_perm(n_val: Value, k_val: Value) -> Result<Value, CalcError> {
 
 fn eval_min2_max2(a: Value, b: Value, take_max: bool) -> Result<Value, CalcError> {
     let op = if take_max { "max2" } else { "min2" };
+    if matches!(a, Value::List(_)) || matches!(b, Value::List(_)) {
+        return broadcast_binary(a, b, op, &|x, y| eval_min2_max2(x, y, take_max));
+    }
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) => {
             let pick_y = if take_max {
@@ -2430,6 +2601,38 @@ fn eval_min2_max2(a: Value, b: Value, take_max: bool) -> Result<Value, CalcError
 }
 
 fn eval_clamp(x: Value, lo: Value, hi: Value) -> Result<Value, CalcError> {
+    if let Value::List(xs) = x {
+        let len = xs.len();
+        let los = match lo {
+            Value::List(ls) => {
+                if ls.len() != len {
+                    return Err(CalcError::InvalidOperation(format!(
+                        "`clamp` requires lists of equal length (got {len} and {})",
+                        ls.len()
+                    )));
+                }
+                ls
+            }
+            other => vec![other; len],
+        };
+        let his = match hi {
+            Value::List(hs) => {
+                if hs.len() != len {
+                    return Err(CalcError::InvalidOperation(format!(
+                        "`clamp` requires lists of equal length (got {len} and {})",
+                        hs.len()
+                    )));
+                }
+                hs
+            }
+            other => vec![other; len],
+        };
+        let mut out = Vec::with_capacity(len);
+        for ((xv, lv), hv) in xs.into_iter().zip(los).zip(his) {
+            out.push(eval_clamp(xv, lv, hv)?);
+        }
+        return Ok(Value::List(out));
+    }
     match (x, lo, hi) {
         (Value::Scalar(xv), Value::Scalar(lv), Value::Scalar(hv)) => {
             if lv.cmp_numeric(&hv) == Ordering::Greater {
@@ -2703,7 +2906,7 @@ fn eval_from_hms(v: Value) -> Result<Value, CalcError> {
     Ok(Value::Scalar(if neg { dec.neg() } else { dec }))
 }
 
-fn require_real_scalar(v: Value, op: &str) -> Result<Number, CalcError> {
+pub(super) fn require_real_scalar(v: Value, op: &str) -> Result<Number, CalcError> {
     match v {
         Value::Scalar(n) => Ok(n),
         _ => Err(CalcError::InvalidOperation(format!(
@@ -2730,20 +2933,19 @@ fn pop4_scalars(
     Ok((a, b, c, d))
 }
 
-fn drain_scalar_cash_flows(
-    stack: &mut Vec<Value>,
+fn collect_scalar_cash_flows(
+    items: Vec<Value>,
     op: &str,
     min_flows: usize,
 ) -> Result<Vec<Number>, CalcError> {
-    if stack.len() < min_flows {
-        return Err(CalcError::StackUnderflow {
-            op: op.into(),
-            needed: min_flows,
-            available: stack.len(),
-        });
+    if items.len() < min_flows {
+        return Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires a list with at least {min_flows} cash flow(s) (got {})",
+            items.len()
+        )));
     }
-    let mut flows = Vec::with_capacity(stack.len());
-    for v in stack.drain(..) {
+    let mut flows = Vec::with_capacity(items.len());
+    for v in items {
         flows.push(require_real_scalar(v, op)?);
     }
     Ok(flows)
@@ -2767,7 +2969,7 @@ fn pop_numerical_args(
         Value::Block(body) => body,
         _ => {
             return Err(CalcError::InvalidOperation(format!(
-                "`{op}` expects `a b [f]` with a quoted block on top of the stack"
+                "`{op}` expects `a b {{f}}` with a quoted block on top of the stack"
             )));
         }
     };
@@ -2797,6 +2999,7 @@ fn eval_block_scalar(
         call_depth: ctx.call_depth + 1,
         steps: 0,
         block_computed: false,
+        read_only: true,
     };
     for tok in tokens {
         apply_token(&mut sub, tok.clone())?;

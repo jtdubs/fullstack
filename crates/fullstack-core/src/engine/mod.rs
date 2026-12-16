@@ -1,3 +1,4 @@
+mod lists;
 mod ops;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -25,7 +26,7 @@ pub enum AngleMode {
     Gradians,
 }
 
-/// One of the six stack value types in `fullstack`.
+/// One of the seven stack value types in `fullstack`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Scalar(Number),
@@ -34,6 +35,7 @@ pub enum Value {
     Unit(UnitExpr),
     Ident(String),
     Block(String),
+    List(Vec<Value>),
 }
 
 impl Value {
@@ -65,7 +67,94 @@ impl Value {
             }
             Self::Unit(u) => (String::new(), Some(u.to_string())),
             Self::Ident(name) => (format!("'{name}"), None),
-            Self::Block(body) => (format!("[{body}]"), None),
+            Self::Block(body) => (format!("{{{body}}}"), None),
+            Self::List(items) => (format_list_with(items, opts), None),
+        }
+    }
+
+    /// Format a value compactly as an element inside a list literal (glued quantities,
+    /// compact complex numbers) so list display is concise and round-trip friendly.
+    pub fn format_in_list(&self, opts: FormatOptions) -> String {
+        match self {
+            Self::Scalar(n) => format_number_with(n, opts),
+            Self::Complex(z) => format_complex_compact(z, opts),
+            Self::Quantity(n, u) => {
+                let dec_opts = FormatOptions {
+                    number_base: NumberBase::Dec,
+                    ..opts
+                };
+                format!("{}{}", format_number_with(n, dec_opts), u)
+            }
+            Self::Unit(u) => u.to_string(),
+            Self::Ident(name) => format!("'{name}"),
+            Self::Block(body) => format!("{{{body}}}"),
+            Self::List(items) => format_list_with(items, opts),
+        }
+    }
+
+    /// Format a `List` with head+tail ellipsizing when it exceeds `max_items` or `max_chars`.
+    /// Returns `(text, was_ellipsized)`.
+    pub fn format_list_summary(
+        items: &[Value],
+        opts: FormatOptions,
+        max_items: usize,
+        max_chars: usize,
+    ) -> (String, bool) {
+        let full = format_list_with(items, opts);
+        if items.len() <= max_items && full.len() <= max_chars {
+            return (full, false);
+        }
+        if items.len() <= 4 {
+            return (full, false);
+        }
+        let head: Vec<String> = items[..3].iter().map(|v| v.format_in_list(opts)).collect();
+        let tail: Vec<String> = items[items.len() - 2..]
+            .iter()
+            .map(|v| v.format_in_list(opts))
+            .collect();
+        (
+            format!(
+                "[{}, …, {}] ({})",
+                head.join(", "),
+                tail.join(", "),
+                items.len()
+            ),
+            true,
+        )
+    }
+}
+
+fn format_list_with(items: &[Value], opts: FormatOptions) -> String {
+    let parts: Vec<String> = items.iter().map(|v| v.format_in_list(opts)).collect();
+    format!("[{}]", parts.join(", "))
+}
+
+fn format_complex_compact(z: &Complex, opts: FormatOptions) -> String {
+    let dec_opts = FormatOptions {
+        number_base: NumberBase::Dec,
+        ..opts
+    };
+    if z.im.is_zero() {
+        return format_number_with(&z.re, dec_opts);
+    }
+    let im_mag_str = format_number_with(&z.im.abs(), dec_opts);
+    let im_term = if im_mag_str == "1" {
+        "i".to_string()
+    } else {
+        format!("{im_mag_str}i")
+    };
+    if z.re.is_zero() {
+        if z.im.is_negative() {
+            format!("-{im_term}")
+        } else {
+            im_term
+        }
+    } else {
+        let re_str = format_number_with(&z.re, dec_opts);
+        if z.im.is_negative() {
+            format!("{re_str}-{im_term}")
+        } else {
+            format!("{re_str}+{im_term}")
         }
     }
 }
@@ -78,7 +167,8 @@ impl fmt::Display for Value {
             Self::Quantity(n, u) => write!(f, "{} {}", format_number(n), u),
             Self::Unit(u) => write!(f, "{}", u),
             Self::Ident(name) => write!(f, "'{name}"),
-            Self::Block(body) => write!(f, "[{body}]"),
+            Self::Block(body) => write!(f, "{{{body}}}"),
+            Self::List(items) => write!(f, "{}", format_list_with(items, FormatOptions::raw())),
         }
     }
 }
@@ -309,6 +399,7 @@ impl Calculator {
             call_depth: 0,
             steps: 0,
             block_computed: false,
+            read_only: false,
         };
         for tok in tokens {
             ops::apply_token(&mut ctx, tok)?;
@@ -361,4 +452,5 @@ pub(super) struct EvalCtx<'a> {
     pub(super) call_depth: usize,
     pub(super) steps: usize,
     pub(super) block_computed: bool,
+    pub(super) read_only: bool,
 }

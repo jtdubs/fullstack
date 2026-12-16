@@ -100,15 +100,24 @@ RPN calculator while preserving its lightweight, offline, keyboard-first design.
   `polar`), full arithmetic/trig/hyperbolic/log/root support, automatic real-to-complex promotion,
   and automatic zero-imaginary demotion.
 
+### Phase 7: 1D Lists & Vectors (Done — [Design Doc](phase-7-lists.md))
+
+- **Syntax flip & `Value::List`:** Flipped blocks to `{ ... }` and added `[ ... ]` for 1D
+  lists/vectors evaluated on an isolated read-only mini-stack (with optional commas and glued
+  quantity formatting).
+- **List-only aggregates & bridges:** Migrated stats (`sum`, `mean`, `median`, `prod`, `stdev`,
+  `pstdev`, `var`, `pvar`, `smin`, `smax`/`max`) and cash flows (`npv`, `irr`) to operate on a
+  single list, paired with `pack`, `->list`, and `unpack`.
+- **Broadcasting, vector ops & higher-order blocks:** Auto-broadcast unary/binary/unit ops over
+  lists; added `dot` (Hermitian for complex), `cross`, `mag`/`vnorm`, `normalize`, 0-indexed and
+  negative-index `nth`/`slice`, `len`, `lrev`/`revlist`, `sort`, `concat`, `append`, `cumsum`,
+  `diff`, `range`/`linspace`/`repeat`, and `map`/`filter`/`fold`/`reduce`.
+- **GTK4 display:** Head+tail ellipsizing (`[1, 2, 3, …, 99, 100] (100)`) with inline row
+  expansion toggle and full-list clipboard copy.
+
 ---
 
 ## Upcoming Phases
-
-### Phase 7: Vectors / Lists / Matrices (Design-First)
-
-- Dedicated design pass before implementation covering collection syntax, interaction with units and
-  complex numbers, list-scoped statistics (`sum`, `mean`, `stdev`, `median`, etc. without consuming
-  the entire stack), and whether 2D matrices are in scope.
 
 ### Phase 8: Intervals & Uncertainty Propagation (Design-First)
 

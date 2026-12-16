@@ -1,16 +1,19 @@
 # Grammar & Unit System
 
-## 6-Type Stack Model
+## 7-Type Stack Model
 
-Every stack entry is one of six types:
+Every stack entry is one of seven types:
 - **`Scalar(Number)`** — a dimensionless real number (`3`, `42.5`, `0xff`), stored as an exact rational when possible and promoted to a 256-bit float for irrationals/transcendentals.
 - **`Complex(Complex)`** — a dimensionless complex number (`i`, `3i`, `3 + 4i`), automatically promoted from real operations where analytic continuations exist (`-1 sqrt`, `-1 ln`, `0.5 acosh`, `2 asin`) and automatically demoted back to `Scalar` when the imaginary part is zero.
 - **`Quantity(Number, UnitExpr)`** — a number with an attached unit (`3 km/hr`, `5.5 ft`).
 - **`Unit(UnitExpr)`** — a pure unit value (`km`, `km/hr`, `m^2`).
 - **`Ident(String)`** — a quoted variable identifier (`'x`, `'rate`).
-- **`Block(String)`** — a quoted expression / macro (`[inv swap inv + inv]`), validated at creation
+- **`Block(String)`** — a quoted expression / macro (`{inv swap inv + inv}`), validated at creation
   time, executed via `eval`, automatically when recalled by bare name after storing in a variable,
-  or passed to numerical `solve` / `integrate`.
+  or passed to `solve`, `integrate`, `map`, `filter`, `fold`, and `reduce`.
+- **`List(Vec<Value>)`** — a 1D list / vector (`[1, 2, 3]`, `[1m, 2m, 3m]`), evaluated on an
+  isolated read-only mini-stack (with optional `,` separators), supporting element-wise/scalar
+  broadcasting, vector operations, and list-scoped statistics.
 
 ## Core Rules
 
@@ -62,11 +65,15 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
   `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
 - **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `rat`, `mrat`, `D frac`, `D mixed`, `sep`
   (thousands separators toggle), `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
-- **Variables & Macros**: `'name` (push `Ident`), `[...]` (push `Block`), `store`/`sto`,
+- **Variables & Macros**: `'name` (push `Ident`), `{...}` (push `Block`), `store`/`sto`,
   `load`/`ld`, `vars`, `del` (bare name pushes values or auto-executes stored/config blocks)
+- **Lists & Vectors**: `[...]` (evaluate mini-stack to `List`), `pack`, `->list`, `unpack`, `len`,
+  `nth`, `slice`, `concat`, `append`, `lrev`/`revlist`, `sort`, `cumsum`, `diff`, `range`,
+  `linspace`, `repeat`, `map`, `filter`, `fold`, `reduce`, `dot`, `cross`, `mag`/`vnorm`,
+  `normalize`
 - **Units**: `to`, `scalar`, `simplify`, `si`
-- **Numerical Blocks**: `solve` (`a b [f] -> root`), `integrate` (`a b [f] -> area`)
-- **Financial / TVM**: `pv`, `fv`, `pmt`, `nper`, `npv`, `irr`
+- **Numerical Blocks**: `solve` (`a b {f} -> root`), `integrate` (`a b {f} -> area`)
+- **Financial / TVM**: `pv`, `fv`, `pmt`, `nper`, `npv` (`cfs r -> npv`), `irr` (`cfs -> rate`)
 - **Complex**: `i` / `-i` (and glued `3i`, `-2.5i`), `re`, `im`, `conj`, `arg`, `rect`, `polar`
 - **Constants**: `pi`, `tau`, `phi`, `e`, `i`, `c`, `g0`, `Na`, `k_B`, `h_P`/`hplanck`, `hbar`, `q_e`,
   `G`, `R`, `eps0`, `mu0`, `Z0`, `k_e`, `faraday`/`F_A`, `sigma_sb`, `alpha`, `m_e`, `m_p`, `m_n`,

@@ -180,11 +180,11 @@ fn extra_stack_operations() {
     calc.eval_line("drop 3 pick").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "10");
 
-    calc.eval_line("drop sum").unwrap();
+    calc.eval_line("drop pack sum").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "60");
 
     let mut qcalc = Calculator::new();
-    qcalc.eval_line("2ft 4ft 6ft mean").unwrap();
+    qcalc.eval_line("[2ft 4ft 6ft] mean").unwrap();
     assert_eq!(qcalc.top().unwrap().to_string(), "4 ft");
 }
 
@@ -824,53 +824,60 @@ fn lastx_tracks_compute_ops_and_persists() {
 #[test]
 fn stat_functions_scalars_and_units() {
     // Classic dataset: [2, 4, 4, 4, 5, 5, 7, 9] -> mean=5, pvar=4, pstdev=2, var=32/7.
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 smin"]), "2");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 minimum"]), "2");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 smax"]), "9");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 max"]), "9");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 maximum"]), "9");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 median"]), "4.5");
-    assert_eq!(eval_top(&["10 2 8 med"]), "8");
-    assert_eq!(eval_top(&["2 3 4 prod"]), "24");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pvar"]), "4");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pstdev"]), "2");
-    assert_eq!(eval_top(&["2 4 4 4 5 5 7 9 pdev"]), "2");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] smin"]), "2");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] minimum"]), "2");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] smax"]), "9");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] max"]), "9");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] maximum"]), "9");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] median"]), "4.5");
+    assert_eq!(eval_top(&["[10 2 8] med"]), "8");
+    assert_eq!(eval_top(&["[2 3 4] prod"]), "24");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] pvar"]), "4");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] pstdev"]), "2");
+    assert_eq!(eval_top(&["[2 4 4 4 5 5 7 9] pdev"]), "2");
 
     let mut calc = Calculator::new();
-    calc.eval_line("2 4 4 4 5 5 7 9 var").unwrap();
+    calc.eval_line("[2 4 4 4 5 5 7 9] var").unwrap();
     assert_approx(calc.top().unwrap(), 32.0 / 7.0, None, 1e-9);
-    calc.eval_line("clear 2 4 4 4 5 5 7 9 stdev").unwrap();
+    calc.eval_line("clear [2 4 4 4 5 5 7 9] stdev").unwrap();
     assert_approx(calc.top().unwrap(), (32.0_f64 / 7.0).sqrt(), None, 1e-9);
-    calc.eval_line("clear 2 4 4 4 5 5 7 9 sdev").unwrap();
+    calc.eval_line("clear [2 4 4 4 5 5 7 9] sdev").unwrap();
     assert_approx(calc.top().unwrap(), (32.0_f64 / 7.0).sqrt(), None, 1e-9);
 
-    // Single-element population variance/stdev = 0; sample variance/stdev underflows.
-    assert_eq!(eval_top(&["42 pvar"]), "0");
-    assert_eq!(eval_top(&["42 pstdev"]), "0");
+    // Stats only consume the list on TOS, preserving older stack entries.
+    let mut keep = Calculator::new();
+    keep.eval_line("99 [10 20 30] mean").unwrap();
+    assert_eq!(keep.stack().len(), 2);
+    assert_eq!(keep.stack()[0].to_string(), "99");
+    assert_eq!(keep.stack()[1].to_string(), "20");
+
+    // Single-element population variance/stdev = 0; sample variance/stdev errors.
+    assert_eq!(eval_top(&["[42] pvar"]), "0");
+    assert_eq!(eval_top(&["[42] pstdev"]), "0");
     let mut calc = Calculator::new();
-    calc.eval_line("42").unwrap();
+    calc.eval_line("[42]").unwrap();
     assert!(matches!(
         calc.eval_line("var"),
-        Err(CalcError::StackUnderflow { needed: 2, .. })
+        Err(CalcError::InvalidOperation(_))
     ));
     assert!(matches!(
         calc.eval_line("stdev"),
-        Err(CalcError::StackUnderflow { needed: 2, .. })
+        Err(CalcError::InvalidOperation(_))
     ));
 
-    // Unit-aware stats convert to bottom item's unit.
-    assert_eq!(eval_top(&["1m 50cm 200cm smin"]), "0.5 m");
-    assert_eq!(eval_top(&["1m 50cm 200cm smax"]), "2 m");
-    assert_eq!(eval_top(&["1m 50cm 200cm median"]), "1 m");
-    assert_eq!(eval_top(&["2m 4m 6m stdev"]), "2 m");
-    assert_eq!(eval_top(&["2m 4m 6m var"]), "4 m^2");
-    assert_eq!(eval_top(&["2m 3m 4m prod"]), "24 m^3");
+    // Unit-aware stats convert to first element's unit.
+    assert_eq!(eval_top(&["[1m 50cm 200cm] smin"]), "0.5 m");
+    assert_eq!(eval_top(&["[1m 50cm 200cm] smax"]), "2 m");
+    assert_eq!(eval_top(&["[1m 50cm 200cm] median"]), "1 m");
+    assert_eq!(eval_top(&["[2m 4m 6m] stdev"]), "2 m");
+    assert_eq!(eval_top(&["[2m 4m 6m] var"]), "4 m^2");
+    assert_eq!(eval_top(&["[2m 3m 4m] prod"]), "24 m^3");
 
     // Affine temperatures work for order stats, rejected for variance/stdev.
-    assert_eq!(eval_top(&["0degC 212degF 20degC median"]), "20 degC");
-    assert_eq!(eval_top(&["0degC 212degF 20degC smax"]), "100 degC");
+    assert_eq!(eval_top(&["[0degC 212degF 20degC] median"]), "20 degC");
+    assert_eq!(eval_top(&["[0degC 212degF 20degC] smax"]), "100 degC");
     let mut calc = Calculator::new();
-    calc.eval_line("20degC 30degC").unwrap();
+    calc.eval_line("[20degC 30degC]").unwrap();
     assert!(matches!(
         calc.eval_line("stdev"),
         Err(CalcError::InvalidOperation(_))
@@ -878,7 +885,7 @@ fn stat_functions_scalars_and_units() {
 
     // Dimension mismatch fails cleanly.
     let mut calc = Calculator::new();
-    calc.eval_line("1m 2s").unwrap();
+    calc.eval_line("[1m 2s]").unwrap();
     assert!(matches!(
         calc.eval_line("smin"),
         Err(CalcError::DimensionMismatch { .. })
@@ -980,8 +987,8 @@ fn blocks_macros_eval_and_scoping() {
     let mut calc = Calculator::new();
 
     // Push a block, inspect display, execute with `eval`/`exec`.
-    calc.eval_line("[  inv   swap inv + inv ]").unwrap();
-    assert_eq!(calc.top().unwrap().to_string(), "[inv swap inv + inv]");
+    calc.eval_line("{  inv   swap inv + inv }").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "{inv swap inv + inv}");
     calc.eval_line("'par sto").unwrap();
     assert!(calc.stack().is_empty());
 
@@ -994,19 +1001,19 @@ fn blocks_macros_eval_and_scoping() {
 
     // `'par ld` pushes the block without executing it; `eval` runs it.
     calc.eval_line("clear 60 30 'par ld").unwrap();
-    assert_eq!(calc.top().unwrap().to_string(), "[inv swap inv + inv]");
+    assert_eq!(calc.top().unwrap().to_string(), "{inv swap inv + inv}");
     calc.eval_line("eval").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "20");
     assert_eq!(calc.last_x().unwrap().to_string(), "30");
 
     // Nested blocks and no-whitespace delimiters work cleanly.
-    assert_eq!(eval_top(&["5[[2 *] eval 1 +]eval"]), "11");
+    assert_eq!(eval_top(&["5{{2 *} eval 1 +}eval"]), "11");
 
     // Lex-time validation catches typos immediately, while variable resolution is deferred.
-    assert!(calc.eval_line("[1 2 @@@]").is_err());
-    assert!(calc.eval_line("[1 2 +").is_err());
-    assert!(calc.eval_line("1 2 +]").is_err());
-    calc.eval_line("clear [x 2 *] 'dx sto").unwrap();
+    assert!(calc.eval_line("{1 2 @@@}").is_err());
+    assert!(calc.eval_line("{1 2 +").is_err());
+    assert!(calc.eval_line("1 2 +}").is_err());
+    calc.eval_line("clear {x 2 *} 'dx sto").unwrap();
     assert!(calc.eval_line("dx").is_err()); // `x` not yet defined
     calc.eval_line("7 'x sto dx").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "14");
@@ -1018,7 +1025,7 @@ fn blocks_macros_eval_and_scoping() {
     assert!(calc.eval_line("dx").is_err());
 
     // Self-recursion hits call-depth limit cleanly and rolls back atomically.
-    calc.eval_line("clear 42 [loop] 'loop sto").unwrap();
+    calc.eval_line("clear 42 {loop} 'loop sto").unwrap();
     assert!(matches!(
         calc.eval_line("loop"),
         Err(CalcError::InvalidOperation(_))
@@ -1026,10 +1033,10 @@ fn blocks_macros_eval_and_scoping() {
     assert_eq!(calc.top().unwrap().to_string(), "42");
 
     // Non-recursive step-budget explosion (2^15 steps via doubling macros) is also bounded.
-    calc.eval_line("clear [1 drop] 's0 sto").unwrap();
+    calc.eval_line("clear {1 drop} 's0 sto").unwrap();
     for i in 1..=14 {
         let prev = i - 1;
-        calc.eval_line(&format!("[s{prev} s{prev}] 's{i} sto"))
+        calc.eval_line(&format!("{{s{prev} s{prev}}} 's{i} sto"))
             .unwrap();
     }
     assert!(matches!(
@@ -1045,16 +1052,16 @@ fn config_macros_fallback_and_shadowing() {
     assert!(calc.set_config_macro("sin", "1 +").is_err()); // reserved command
     assert!(calc.set_config_macro("km", "1 +").is_err()); // reserved unit
     assert!(calc.set_config_macro("1bad", "1 +").is_err()); // invalid ident
-    assert!(calc.set_config_macro("badbody", "[1 +").is_err()); // syntax error
+    assert!(calc.set_config_macro("badbody", "{1 +").is_err()); // syntax error
 
     // Config macro runs directly and can be inspected via `load`.
     calc.eval_line("100 c2f").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "212 degF");
     calc.eval_line("clear 'c2f load").unwrap();
-    assert_eq!(calc.top().unwrap().to_string(), "[degC * degF to]");
+    assert_eq!(calc.top().unwrap().to_string(), "{degC * degF to}");
 
     // Session `sto` shadows config macro; `'c2f del` restores config macro fallback.
-    calc.eval_line("clear [2 *] 'c2f sto 10 c2f").unwrap();
+    calc.eval_line("clear {2 *} 'c2f sto 10 c2f").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "20");
     calc.eval_line("clear 'c2f del 0 c2f").unwrap();
     assert_eq!(calc.top().unwrap().to_string(), "32 degF");
@@ -1553,40 +1560,40 @@ fn phase6_financial_tvm_and_cashflows() {
     assert_eq!(eval_top(&["0 12 -100 1200 fv"]), "0");
     assert_eq!(eval_top(&["0 -100 1200 0 nper"]), "12");
 
-    // NPV and IRR (t = 0..n, stack-consuming).
-    let irr_str = eval_top(&["-1000 300 400 500 irr"]);
+    // NPV and IRR (t = 0..n, list-scoped).
+    let irr_str = eval_top(&["[-1000 300 400 500] irr"]);
     assert_close(&irr_str, 0.088963394692, 1e-9);
 
     // NPV at IRR is 0.
     let mut c2 = Calculator::new();
-    c2.eval_line("-1000 300 400 500 irr 'r store").unwrap();
-    c2.eval_line("-1000 300 400 500 r npv").unwrap();
+    c2.eval_line("[-1000 300 400 500] irr 'r store").unwrap();
+    c2.eval_line("[-1000 300 400 500] r npv").unwrap();
     assert_close(&c2.top().unwrap().to_string(), 0.0, 1e-12);
 
     // Atomic rollback when IRR has no sign change.
     let mut c3 = Calculator::new();
-    c3.eval_line("100 200 300").unwrap();
+    c3.eval_line("99 [100 200 300]").unwrap();
     assert!(matches!(
         c3.eval_line("irr"),
         Err(CalcError::MathDomainError(_))
     ));
-    assert_eq!(c3.stack().len(), 3);
+    assert_eq!(c3.stack().len(), 2);
 }
 
 #[test]
 fn phase6_numerical_solve_and_integrate() {
     // Root-finding: x^2 - 2 = 0 on [0, 2] -> sqrt(2).
-    let root = eval_top(&["0 2 [dup * 2 -] solve"]);
+    let root = eval_top(&["0 2 {dup * 2 -} solve"]);
     assert_close(&root, 2.0f64.sqrt(), 1e-14);
 
     // Dottie number: cos(x) - x = 0 on [0, 1].
-    let dottie = eval_top(&["0 1 [dup cos swap -] solve"]);
+    let dottie = eval_top(&["0 1 {dup cos swap -} solve"]);
     assert_close(&dottie, 0.7390851332151607, 1e-14);
 
     // Blocks can read user variables without mutating them.
     let mut calc = Calculator::new();
     calc.eval_line("9 'k store").unwrap();
-    calc.eval_line("0 10 [dup * k -] solve").unwrap();
+    calc.eval_line("0 10 {dup * k -} solve").unwrap();
     assert_close(&calc.top().unwrap().to_string(), 3.0, 1e-14);
     assert_eq!(
         calc.vars().get("k"),
@@ -1594,17 +1601,17 @@ fn phase6_numerical_solve_and_integrate() {
     );
 
     // Quadrature: sin on [0, pi] = 2, x^2 on [0, 1] = 1/3, sqrt(x) on [0, 1] = 2/3.
-    assert_close(&eval_top(&["0 pi [sin] integrate"]), 2.0, 1e-14);
-    assert_close(&eval_top(&["0 1 [dup *] integrate"]), 1.0 / 3.0, 1e-14);
-    assert_close(&eval_top(&["0 1 [sqrt] integrate"]), 2.0 / 3.0, 1e-14);
-    assert_eq!(eval_top(&["2 2 [dup *] integrate"]), "0");
-    assert_close(&eval_top(&["pi 0 [sin] integrate"]), -2.0, 1e-14);
+    assert_close(&eval_top(&["0 pi {sin} integrate"]), 2.0, 1e-14);
+    assert_close(&eval_top(&["0 1 {dup *} integrate"]), 1.0 / 3.0, 1e-14);
+    assert_close(&eval_top(&["0 1 {sqrt} integrate"]), 2.0 / 3.0, 1e-14);
+    assert_eq!(eval_top(&["2 2 {dup *} integrate"]), "0");
+    assert_close(&eval_top(&["pi 0 {sin} integrate"]), -2.0, 1e-14);
 
     // Unbracketed solve fails atomically.
     let mut c2 = Calculator::new();
     c2.eval_line("42").unwrap();
     assert!(matches!(
-        c2.eval_line("1 2 [dup * 1 +] solve"),
+        c2.eval_line("1 2 {dup * 1 +} solve"),
         Err(CalcError::MathDomainError(_))
     ));
     assert_eq!(c2.stack().len(), 1);
@@ -1613,7 +1620,7 @@ fn phase6_numerical_solve_and_integrate() {
     // Block that promotes to complex inside real integrate fails cleanly.
     let mut c3 = Calculator::new();
     assert!(matches!(
-        c3.eval_line("-1 1 [sqrt] integrate"),
+        c3.eval_line("-1 1 {sqrt} integrate"),
         Err(CalcError::MathDomainError(_))
     ));
 }
@@ -1669,10 +1676,10 @@ fn phase6_complex_numbers_and_auto_promotion() {
     calc.eval_line("clear 2 atanh tanh").unwrap();
     assert_close(&calc.top().unwrap().to_string(), 2.0, 1e-14);
 
-    // Stack stats sum/mean/prod work on complex stacks.
-    assert_eq!(eval_top(&["1 2i + 3 4i + sum"]), "4 + 6i");
-    assert_eq!(eval_top(&["1 2i + 3 4i + mean"]), "2 + 3i");
-    assert_eq!(eval_top(&["1 i + 1 i - prod"]), "2");
+    // List stats sum/mean/prod work on complex lists.
+    assert_eq!(eval_top(&["[1 2i + 3 4i +] sum"]), "4 + 6i");
+    assert_eq!(eval_top(&["[1 2i + 3 4i +] mean"]), "2 + 3i");
+    assert_eq!(eval_top(&["[1 i + 1 i -] prod"]), "2");
 
     // Formatting modes on complex values.
     let mut fc = Calculator::new();
@@ -1689,4 +1696,178 @@ fn phase6_complex_numbers_and_auto_promotion() {
     let json = serde_json::to_string(&state).unwrap();
     let restored: fullstack_core::CalculatorState = serde_json::from_str(&json).unwrap();
     assert_eq!(state, restored);
+}
+
+#[test]
+fn phase7_lists_literals_formatting_and_bridges() {
+    // Mini-stack evaluation, commas, glued quantity formatting, round-tripping.
+    assert_eq!(eval_top(&["[1 2 3]"]), "[1, 2, 3]");
+    assert_eq!(eval_top(&["[1, 2, 3]"]), "[1, 2, 3]");
+    assert_eq!(eval_top(&["[]"]), "[]");
+    assert_eq!(eval_top(&["[1 2 + 3ft 4 5 *]"]), "[3, 3ft, 20]");
+    assert_eq!(eval_top(&["[1m, 2m, 3km/hr]"]), "[1m, 2m, 3km/hr]");
+
+    // Copy-paste round-trip of formatted list with glued quantities.
+    let formatted = eval_top(&["[1m 2m 3km/hr]"]);
+    assert_eq!(eval_top(&[&formatted]), formatted);
+
+    // Nested lists and blocks inside lists.
+    assert_eq!(eval_top(&["[[1 2] [3 4]]"]), "[[1, 2], [3, 4]]");
+    assert_eq!(eval_top(&["[{1 +} {2 *}] len"]), "2");
+
+    // Stack <-> list bridges (`pack`, `->list`, `unpack`).
+    let mut calc = Calculator::new();
+    calc.eval_line("10 20 30 pack").unwrap();
+    assert_eq!(calc.stack().len(), 1);
+    assert_eq!(calc.top().unwrap().to_string(), "[10, 20, 30]");
+    calc.eval_line("unpack").unwrap();
+    assert_eq!(calc.stack().len(), 3);
+    assert_eq!(calc.top().unwrap().to_string(), "30");
+    calc.eval_line("2 ->list").unwrap();
+    assert_eq!(calc.stack().len(), 2);
+    assert_eq!(calc.stack()[0].to_string(), "10");
+    assert_eq!(calc.stack()[1].to_string(), "[20, 30]");
+
+    // Purity: state-mutating and mode commands are rejected inside list literals.
+    let mut p = Calculator::new();
+    p.eval_line("5 'x store").unwrap();
+    assert_eq!(eval_top(&["5 'x store [x x 2 *]"]), "[5, 10]");
+    assert!(p.eval_line("[1 'y store]").is_err());
+    assert!(p.eval_line("[degmode 90 sin]").is_err());
+    assert!(p.eval_line("[1 clear]").is_err());
+
+    // Head+tail summary formatting.
+    let mut big = Calculator::new();
+    big.eval_line("1 101 1 range").unwrap();
+    if let Value::List(items) = big.top().unwrap() {
+        let (summary, ellipsized) = Value::format_list_summary(items, big.format_options(), 8, 60);
+        assert!(ellipsized);
+        assert_eq!(summary, "[1, 2, 3, …, 99, 100] (100)");
+    } else {
+        panic!("expected list");
+    }
+
+    // Session serde round-trip preserves Value::List losslessly.
+    let mut sc = Calculator::new();
+    sc.eval_line("[1m 2m 3 4i +]").unwrap();
+    let state = sc.export_state();
+    let json = serde_json::to_string(&state).unwrap();
+    let restored: fullstack_core::CalculatorState = serde_json::from_str(&json).unwrap();
+    assert_eq!(state, restored);
+}
+
+#[test]
+fn phase7_broadcasting_units_and_complex() {
+    // Element-wise binary ops and scalar/unit broadcasting.
+    assert_eq!(eval_top(&["[1 2 3] [4 5 6] +"]), "[5, 7, 9]");
+    assert_eq!(eval_top(&["[1 2 3] 10 *"]), "[10, 20, 30]");
+    assert_eq!(eval_top(&["10 [1 2 3] +"]), "[11, 12, 13]");
+    assert_eq!(eval_top(&["[1 2 3] m *"]), "[1m, 2m, 3m]");
+    assert_eq!(eval_top(&["[100cm 200cm] m to"]), "[1m, 2m]");
+    assert_eq!(eval_top(&["[1m 2m] [50cm 100cm] +"]), "[1.5m, 3m]");
+    assert_eq!(
+        eval_top(&["[1000W 2000W] 1hr * simplify"]),
+        "[3.6MJ, 7.2MJ]"
+    );
+    assert_eq!(eval_top(&["[1m 2m] scalar"]), "[1, 2]");
+
+    // Length mismatch errors cleanly.
+    let mut calc = Calculator::new();
+    assert!(calc.eval_line("[1 2] [1 2 3] +").is_err());
+
+    // Unary broadcasting (math, trig, rounding, complex inspection, bitwise).
+    assert_eq!(eval_top(&["[-1 -2 3] abs"]), "[1, 2, 3]");
+    assert_eq!(eval_top(&["[1 4 9] sqrt"]), "[1, 2, 3]");
+    assert_eq!(eval_top(&["[1 2 3] neg"]), "[-1, -2, -3]");
+    assert_eq!(eval_top(&["degmode [0 90 180] sin"]), "[0, 1, 0]");
+    assert_eq!(eval_top(&["[1 2i + 3 4i -] conj"]), "[1-2i, 3+4i]");
+    assert_eq!(eval_top(&["[1 2i + 3 4i -] re"]), "[1, 3]");
+    assert_eq!(eval_top(&["[1 2i + 3 4i -] im"]), "[2, -4]");
+    assert_eq!(eval_top(&["[-5 5 15] 0 10 clamp"]), "[0, 5, 10]");
+    assert_eq!(eval_top(&["[0xff 0x0f] 0x0f &"]), "[15, 15]");
+}
+
+#[test]
+fn phase7_vector_operations() {
+    // Dot product (real, units, Hermitian complex).
+    assert_eq!(eval_top(&["[1 2 3] [4 5 6] dot"]), "32");
+    assert_eq!(eval_top(&["[1m 2m] [3N 4N] dot simplify"]), "11 J");
+    assert_eq!(eval_top(&["[1 i] [1 i] dot"]), "2");
+    assert_eq!(eval_top(&["[1 i] [i 1] dot"]), "0");
+    assert_eq!(eval_top(&["[] [] dot"]), "0");
+
+    // 3D cross product (including units: r x F = torque).
+    assert_eq!(eval_top(&["[1 0 0] [0 1 0] cross"]), "[0, 0, 1]");
+    assert_eq!(
+        eval_top(&["[1m 0m 0m] [0N 5N 0N] cross"]),
+        "[0m*N, 0m*N, 5m*N]"
+    );
+
+    // Magnitude (`mag` / `vnorm`) and `normalize`.
+    assert_eq!(eval_top(&["[3 4] mag"]), "5");
+    assert_eq!(eval_top(&["[3 4] vnorm"]), "5");
+    assert_eq!(eval_top(&["[3m 400cm] mag"]), "5 m");
+    assert_eq!(eval_top(&["[3 4i] mag"]), "5");
+    assert_eq!(eval_top(&["[3m 4m] normalize"]), "[0.6, 0.8]");
+
+    // Zero vector normalize fails with division by zero; `norm` still sets Normal format.
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("[0 0] normalize"),
+        Err(CalcError::DivisionByZero)
+    ));
+    calc.eval_line("2 fix norm").unwrap();
+    assert!(calc.status_pills().is_empty());
+}
+
+#[test]
+fn phase7_list_manipulation_and_generators() {
+    // Indexing with 0-based and Python-style negative indices.
+    assert_eq!(eval_top(&["[10 20 30 40] len"]), "4");
+    assert_eq!(eval_top(&["[10 20 30 40] 0 nth"]), "10");
+    assert_eq!(eval_top(&["[10 20 30 40] -1 nth"]), "40");
+    assert_eq!(eval_top(&["[10 20 30 40] -4 nth"]), "10");
+    assert!(Calculator::new().eval_line("[10 20] 2 nth").is_err());
+    assert!(Calculator::new().eval_line("[10 20] -3 nth").is_err());
+
+    // Slice, concat, append, lrev, sort, cumsum, diff.
+    assert_eq!(eval_top(&["[10 20 30 40] 1 3 slice"]), "[20, 30]");
+    assert_eq!(eval_top(&["[10 20 30 40] 1 -1 slice"]), "[20, 30]");
+    assert_eq!(eval_top(&["[1 2] [3 4] concat"]), "[1, 2, 3, 4]");
+    assert_eq!(eval_top(&["[1 2] 3 append"]), "[1, 2, 3]");
+    assert_eq!(eval_top(&["[1 2 3] lrev"]), "[3, 2, 1]");
+    assert_eq!(eval_top(&["[1 2 3] revlist"]), "[3, 2, 1]");
+    // Verify `rev` unit is not shadowed!
+    assert_eq!(eval_top(&["1rev deg to"]), "360 deg");
+
+    assert_eq!(eval_top(&["[3 1 4 1 5] sort"]), "[1, 1, 3, 4, 5]");
+    assert_eq!(eval_top(&["[1m 50cm 2m] sort"]), "[50cm, 1m, 2m]");
+    assert_eq!(eval_top(&["[1 2 3 4] cumsum"]), "[1, 3, 6, 10]");
+    assert_eq!(eval_top(&["[1 3 6 10] diff"]), "[2, 3, 4]");
+
+    // Generators: range, linspace, repeat.
+    assert_eq!(eval_top(&["0 5 1 range"]), "[0, 1, 2, 3, 4]");
+    assert_eq!(eval_top(&["5 0 -2 range"]), "[5, 3, 1]");
+    assert_eq!(eval_top(&["0m 3m 1m range"]), "[0m, 1m, 2m]");
+    assert_eq!(eval_top(&["0 10 5 linspace"]), "[0, 2.5, 5, 7.5, 10]");
+    assert_eq!(eval_top(&["0m 10m 3 linspace"]), "[0m, 5m, 10m]");
+    assert_eq!(eval_top(&["7 3 repeat"]), "[7, 7, 7]");
+}
+
+#[test]
+fn phase7_higher_order_blocks() {
+    assert_eq!(eval_top(&["[1 2 3 4] {dup *} map"]), "[1, 4, 9, 16]");
+    assert_eq!(eval_top(&["[1 2 3 4 5 6] {2 % } filter"]), "[1, 3, 5]");
+    assert_eq!(eval_top(&["[1 2 3 4] 0 {+} fold"]), "10");
+    assert_eq!(eval_top(&["[] 42 {+} fold"]), "42");
+    assert_eq!(eval_top(&["[1 2 3 4] {*} reduce"]), "24");
+    assert!(Calculator::new().eval_line("[] {+} reduce").is_err());
+
+    // Higher-order blocks can read user variables cleanly.
+    let mut calc = Calculator::new();
+    calc.eval_line("10 'k store [1 2 3] {k *} map").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "[10, 20, 30]");
+
+    // Pure-block enforcement rejects store inside map.
+    assert!(calc.eval_line("[1 2] {'bad store 1} map").is_err());
 }

@@ -160,6 +160,30 @@ pub enum Command {
     Arg,
     Rect,
     Polar,
+    // Lists & vectors
+    Pack,
+    ToList,
+    Unpack,
+    Dot,
+    Cross,
+    Mag,
+    Normalize,
+    Len,
+    Nth,
+    Slice,
+    Concat,
+    Append,
+    RevList,
+    Sort,
+    CumSum,
+    Diff,
+    Range,
+    LinSpace,
+    Repeat,
+    Map,
+    Filter,
+    Fold,
+    Reduce,
     // Constants
     Pi,
     Tau,
@@ -197,12 +221,17 @@ pub enum Token {
     Unit(UnitExpr),
     Ident(String),
     Block(String),
+    List(Vec<Token>),
     VarRecall(String),
     Command(Command),
 }
 
 pub fn tokenize(input: &str) -> Result<Vec<Token>, CalcError> {
-    Scanner::new(input).tokenize()
+    Scanner::new(input, false).tokenize()
+}
+
+fn tokenize_list_body(input: &str) -> Result<Vec<Token>, CalcError> {
+    Scanner::new(input, true).tokenize()
 }
 
 /// Validate a block body (lexing all tokens and nested blocks) and return its
@@ -224,11 +253,16 @@ pub fn is_reserved_name(name: &str) -> bool {
 struct Scanner<'a> {
     src: &'a str,
     pos: usize,
+    allow_commas: bool,
 }
 
 impl<'a> Scanner<'a> {
-    fn new(src: &'a str) -> Self {
-        Self { src, pos: 0 }
+    fn new(src: &'a str, allow_commas: bool) -> Self {
+        Self {
+            src,
+            pos: 0,
+            allow_commas,
+        }
     }
 
     fn rest(&self) -> &'a str {
@@ -247,7 +281,7 @@ impl<'a> Scanner<'a> {
 
     fn skip_whitespace(&mut self) {
         while let Some(ch) = self.peek() {
-            if ch.is_whitespace() {
+            if ch.is_whitespace() || (self.allow_commas && ch == ',') {
                 self.bump();
             } else {
                 break;
@@ -263,10 +297,20 @@ impl<'a> Scanner<'a> {
                 break;
             };
             match ch {
-                '[' => {
-                    let body = self.scan_block()?;
+                '{' => {
+                    let body = self.scan_delimited('{', '}', "block")?;
                     let canonical = validate_block(body)?;
                     tokens.push(Token::Block(canonical));
+                }
+                '}' => {
+                    return Err(CalcError::InvalidOperation(
+                        "unexpected `}` without matching `{`".into(),
+                    ));
+                }
+                '[' => {
+                    let body = self.scan_delimited('[', ']', "list")?;
+                    let inner = tokenize_list_body(body)?;
+                    tokens.push(Token::List(inner));
                 }
                 ']' => {
                     return Err(CalcError::InvalidOperation(
@@ -282,38 +326,44 @@ impl<'a> Scanner<'a> {
         Ok(tokens)
     }
 
-    fn scan_block(&mut self) -> Result<&'a str, CalcError> {
-        // Consume opening '['.
+    fn scan_delimited(
+        &mut self,
+        open: char,
+        close: char,
+        kind: &str,
+    ) -> Result<&'a str, CalcError> {
+        // Consume opening delimiter.
         self.bump();
         let start = self.pos;
         let mut depth = 1usize;
         while let Some(ch) = self.peek() {
-            match ch {
-                '[' => {
-                    depth += 1;
+            if ch == open {
+                depth += 1;
+                self.bump();
+            } else if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    let body = &self.src[start..self.pos];
                     self.bump();
+                    return Ok(body);
                 }
-                ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        let body = &self.src[start..self.pos];
-                        self.bump();
-                        return Ok(body);
-                    }
-                    self.bump();
-                }
-                _ => {
-                    self.bump();
-                }
+                self.bump();
+            } else {
+                self.bump();
             }
         }
-        Err(CalcError::InvalidOperation("unclosed `[` block".into()))
+        Err(CalcError::InvalidOperation(format!(
+            "unclosed `{open}` {kind}"
+        )))
     }
 
     fn scan_word(&mut self) -> &'a str {
         let start = self.pos;
         while let Some(ch) = self.peek() {
-            if ch.is_whitespace() || ch == '[' || ch == ']' {
+            if ch.is_whitespace()
+                || matches!(ch, '[' | ']' | '{' | '}')
+                || (self.allow_commas && ch == ',')
+            {
                 break;
             }
             self.bump();
@@ -335,21 +385,21 @@ fn normalize_block_source(src: &str) -> String {
             }
             continue;
         }
-        if ch == '[' {
-            if pending_space && !out.ends_with('[') {
+        if matches!(ch, '{' | '[') {
+            if pending_space && !out.ends_with('{') && !out.ends_with('[') {
                 out.push(' ');
             }
             pending_space = false;
-            out.push('[');
-            // Skip whitespace immediately after '['.
+            out.push(ch);
+            // Skip whitespace immediately after opening delimiter.
             while chars.peek().is_some_and(|c| c.is_whitespace()) {
                 chars.next();
             }
-        } else if ch == ']' {
+        } else if matches!(ch, '}' | ']') {
             pending_space = false;
-            out.push(']');
+            out.push(ch);
         } else {
-            if pending_space && !out.ends_with('[') {
+            if pending_space && !out.ends_with('{') && !out.ends_with('[') {
                 out.push(' ');
             }
             pending_space = false;
@@ -607,6 +657,29 @@ fn match_command(word: &str) -> Option<Command> {
         "arg" => Some(Command::Arg),
         "rect" => Some(Command::Rect),
         "polar" => Some(Command::Polar),
+        "pack" => Some(Command::Pack),
+        "->list" => Some(Command::ToList),
+        "unpack" => Some(Command::Unpack),
+        "dot" => Some(Command::Dot),
+        "cross" => Some(Command::Cross),
+        "mag" | "vnorm" => Some(Command::Mag),
+        "normalize" => Some(Command::Normalize),
+        "len" => Some(Command::Len),
+        "nth" => Some(Command::Nth),
+        "slice" => Some(Command::Slice),
+        "concat" => Some(Command::Concat),
+        "append" => Some(Command::Append),
+        "lrev" | "revlist" => Some(Command::RevList),
+        "sort" => Some(Command::Sort),
+        "cumsum" => Some(Command::CumSum),
+        "diff" => Some(Command::Diff),
+        "range" => Some(Command::Range),
+        "linspace" => Some(Command::LinSpace),
+        "repeat" => Some(Command::Repeat),
+        "map" => Some(Command::Map),
+        "filter" => Some(Command::Filter),
+        "fold" => Some(Command::Fold),
+        "reduce" => Some(Command::Reduce),
         _ => None,
     }
 }

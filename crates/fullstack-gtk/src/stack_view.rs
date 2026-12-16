@@ -5,7 +5,7 @@ use std::time::Duration;
 use fullstack_core::{Calculator, Value};
 use gtk4::gdk::{self, Rectangle};
 use gtk4::glib;
-use gtk4::pango::EllipsizeMode;
+use gtk4::pango::{EllipsizeMode, WrapMode};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, Box as GtkBox, Button, GestureClick, Label, Orientation, Popover, Separator,
@@ -59,6 +59,8 @@ pub fn refresh_stack(
     }
 }
 
+type ExpandToggle = (Rc<Cell<bool>>, Rc<dyn Fn()>);
+
 fn build_stack_row(
     calc: &Calculator,
     level: usize,
@@ -82,17 +84,70 @@ fn build_stack_row(
     value_box.set_hexpand(true);
     value_box.set_halign(Align::End);
 
+    let mut expand_toggle: Option<ExpandToggle> = None;
+
     if let Value::Ident(name) = value {
         let ident = Label::new(Some(&format!("'{name}")));
         ident.add_css_class("stack-ident");
         value_box.append(&ident);
     } else if let Value::Block(body) = value {
-        let text = format!("[{body}]");
+        let text = format!("{{{body}}}");
         let blk = Label::new(Some(&text));
         blk.add_css_class("stack-block");
         blk.set_ellipsize(EllipsizeMode::End);
         blk.set_tooltip_text(Some(&text));
         value_box.append(&blk);
+    } else if let Value::List(items) = value {
+        let opts = calc.format_options();
+        let (summary_text, is_ellipsized) = Value::format_list_summary(items, opts, 8, 60);
+        let lbl = Label::new(Some(&summary_text));
+        lbl.add_css_class("stack-list");
+        lbl.set_xalign(1.0);
+        lbl.set_ellipsize(EllipsizeMode::End);
+        if is_ellipsized {
+            let expanded_text = format_list_expanded_preview(items, opts, 200);
+            let expanded = Rc::new(Cell::new(false));
+            let toggle_btn = Button::builder()
+                .label("▸")
+                .focus_on_click(false)
+                .valign(Align::Start)
+                .build();
+            toggle_btn.add_css_class("flat");
+            toggle_btn.add_css_class("stack-list-toggle");
+
+            let toggle_fn: Rc<dyn Fn()> = {
+                let expanded = Rc::clone(&expanded);
+                let lbl = lbl.clone();
+                let btn = toggle_btn.clone();
+                let summary = summary_text.clone();
+                let full_preview = expanded_text;
+                Rc::new(move || {
+                    let next = !expanded.get();
+                    expanded.set(next);
+                    if next {
+                        lbl.set_ellipsize(EllipsizeMode::None);
+                        lbl.set_wrap(true);
+                        lbl.set_wrap_mode(WrapMode::WordChar);
+                        lbl.set_text(&full_preview);
+                        btn.set_label("▾");
+                    } else {
+                        lbl.set_wrap(false);
+                        lbl.set_ellipsize(EllipsizeMode::End);
+                        lbl.set_text(&summary);
+                        btn.set_label("▸");
+                    }
+                })
+            };
+            {
+                let tf = Rc::clone(&toggle_fn);
+                toggle_btn.connect_clicked(move |_| tf());
+            }
+            value_box.append(&toggle_btn);
+            value_box.append(&lbl);
+            expand_toggle = Some((expanded, toggle_fn));
+        } else {
+            value_box.append(&lbl);
+        }
     } else {
         let (num_str, unit_str) = calc.format_value(value);
         match (num_str.is_empty(), unit_str) {
@@ -187,6 +242,23 @@ fn build_stack_row(
             menu.append(&Separator::new(Orientation::Horizontal));
 
             let pending_action: Rc<RefCell<Option<ModeAction>>> = Rc::new(RefCell::new(None));
+            let pending_toggle: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+
+            if let Some((ref expanded_state, _)) = expand_toggle {
+                let label = if expanded_state.get() {
+                    "Collapse list"
+                } else {
+                    "Expand list"
+                };
+                let toggle_item = build_context_item(label);
+                let pt = Rc::clone(&pending_toggle);
+                let p = pop.clone();
+                toggle_item.connect_clicked(move |_| {
+                    pt.set(true);
+                    p.popdown();
+                });
+                menu.append(&toggle_item);
+            }
 
             let pick_btn = build_context_item("Pick to top");
             {
@@ -214,12 +286,19 @@ fn build_stack_row(
             {
                 let cb = Rc::clone(&cb);
                 let pending = Rc::clone(&pending_action);
+                let pt = Rc::clone(&pending_toggle);
+                let toggle_fn = expand_toggle.as_ref().map(|(_, f)| Rc::clone(f));
                 pop.connect_closed(move |p| {
                     let p = p.clone();
                     let action = pending.borrow_mut().take();
+                    let do_toggle = pt.replace(false);
+                    let tf = toggle_fn.clone();
                     let cb = Rc::clone(&cb);
                     glib::idle_add_local_once(move || {
                         p.unparent();
+                        if do_toggle && let Some(f) = tf {
+                            f();
+                        }
                         if let Some(act) = action {
                             cb(act);
                         }
@@ -232,6 +311,23 @@ fn build_stack_row(
     }
 
     row
+}
+
+fn format_list_expanded_preview(
+    items: &[Value],
+    opts: fullstack_core::FormatOptions,
+    max_preview: usize,
+) -> String {
+    if items.len() <= max_preview {
+        let parts: Vec<String> = items.iter().map(|v| v.format_in_list(opts)).collect();
+        return format!("[{}]", parts.join(", "));
+    }
+    let parts: Vec<String> = items[..max_preview]
+        .iter()
+        .map(|v| v.format_in_list(opts))
+        .collect();
+    let remaining = items.len() - max_preview;
+    format!("[{}, … ({remaining} more)]", parts.join(", "))
 }
 
 fn build_context_item(label: &str) -> Button {

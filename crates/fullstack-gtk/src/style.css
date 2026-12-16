@@ -205,6 +205,25 @@ popover.mode-popover > arrow {
     opacity: 0.92;
 }
 
+.stack-list {
+    font-size: 1.0em;
+    color: @window_fg_color;
+}
+
+.stack-list-toggle {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0 4px 0 0;
+    margin: 0;
+    font-size: 0.85em;
+    color: @accent_color;
+    opacity: 0.85;
+}
+
+.stack-list-toggle:hover {
+    opacity: 1.0;
+}
+
 .error-bar {
     color: @error_color;
     background-color: alpha(@error_color, 0.10);

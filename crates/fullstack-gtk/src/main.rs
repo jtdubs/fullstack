@@ -789,7 +789,7 @@ fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
         .collect();
     for (name, body) in calc.config_macros() {
         if !calc.vars().contains_key(name) {
-            out.push((name.clone(), format!("[{body}]")));
+            out.push((name.clone(), format!("{{{body}}}")));
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));

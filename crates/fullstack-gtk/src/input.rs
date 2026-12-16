@@ -35,7 +35,7 @@ pub fn apply_tab_completion(
     } else {
         // Extract trailing token (also splitting at block/compound-unit delimiters).
         let token_start = current
-            .rfind(|c: char| c.is_whitespace() || matches!(c, '[' | '*' | '/' | '('))
+            .rfind(|c: char| c.is_whitespace() || matches!(c, '[' | '{' | ',' | '*' | '/' | '('))
             .map(|i| i + current[i..].chars().next().map_or(1, char::len_utf8))
             .unwrap_or(0);
         let prefix = &current[token_start..];
@@ -205,8 +205,11 @@ fn strip_thousands_commas(word: &str) -> String {
 /// Returns the operator string to execute immediately for a space-gated instant key press,
 /// or `None` if the key should be inserted as normal text.
 pub fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
-    // Once a space or block opener `[` has been typed, treat the line as a multi-word expression until Enter.
-    if current_text.chars().any(char::is_whitespace) || current_text.contains('[') {
+    // Once a space, list opener `[`, or block opener `{` has been typed, treat the line as a multi-word expression until Enter.
+    if current_text.chars().any(char::is_whitespace)
+        || current_text.contains('[')
+        || current_text.contains('{')
+    {
         return None;
     }
 
@@ -292,6 +295,8 @@ mod tests {
         assert_eq!(instant_op_for_key("5 ", Key::asterisk), None);
         assert_eq!(instant_op_for_key("[", Key::plus), None);
         assert_eq!(instant_op_for_key("[2", Key::asterisk), None);
+        assert_eq!(instant_op_for_key("{", Key::plus), None);
+        assert_eq!(instant_op_for_key("{2", Key::asterisk), None);
         // Compound unit tokens allow `*`, `/`, `^`, and `^-` without instant firing.
         assert_eq!(instant_op_for_key("5mi", Key::slash), None);
         assert_eq!(instant_op_for_key("km", Key::slash), None);
