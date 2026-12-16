@@ -101,11 +101,13 @@ jobs:
           GUI_DEB="$(ls target/debian/fullstack_*.deb)"
           CLI_DEB="$(ls target/debian/fscalc_*.deb)"
           dpkg-deb --info "$GUI_DEB"
-          dpkg-deb --contents "$GUI_DEB" | grep -Fq "./usr/bin/fullstack"
-          dpkg-deb --contents "$GUI_DEB" | grep -Fq "./usr/share/doc/fullstack/THIRD_PARTY_LICENSES.txt"
+          GUI_CONTENTS="$(dpkg-deb --contents "$GUI_DEB")"
+          grep -Fq "./usr/bin/fullstack" <<< "$GUI_CONTENTS"
+          grep -Fq "./usr/share/doc/fullstack/THIRD_PARTY_LICENSES.txt" <<< "$GUI_CONTENTS"
           dpkg-deb --info "$CLI_DEB"
-          dpkg-deb --contents "$CLI_DEB" | grep -Fq "./usr/bin/fscalc"
-          dpkg-deb --contents "$CLI_DEB" | grep -Fq "./usr/share/doc/fscalc/THIRD_PARTY_LICENSES.txt"
+          CLI_CONTENTS="$(dpkg-deb --contents "$CLI_DEB")"
+          grep -Fq "./usr/bin/fscalc" <<< "$CLI_CONTENTS"
+          grep -Fq "./usr/share/doc/fscalc/THIRD_PARTY_LICENSES.txt" <<< "$CLI_CONTENTS"
 
       - name: Assemble architecture release artifacts
         run: |
