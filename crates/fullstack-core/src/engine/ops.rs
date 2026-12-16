@@ -672,6 +672,14 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::Eng => {
             ctx.opts.number_format = NumberFormat::Engineering;
         }
+        Command::Frac => {
+            let max_denom = pop_frac_denom(stack, "frac")?;
+            ctx.opts.number_format = NumberFormat::Fraction(max_denom);
+        }
+        Command::Mixed => {
+            let max_denom = pop_frac_denom(stack, "mixed")?;
+            ctx.opts.number_format = NumberFormat::Mixed(max_denom);
+        }
         Command::Sep => {
             ctx.opts.thousands_sep = !ctx.opts.thousands_sep;
         }
@@ -1679,4 +1687,22 @@ fn apply_rounding(
     };
     stack.push(out);
     Ok(())
+}
+
+fn pop_frac_denom(stack: &mut Vec<Value>, op: &str) -> Result<u32, CalcError> {
+    let v = pop1(stack, op)?;
+    match v {
+        Value::Scalar(n) if n.fract().is_zero() && !n.is_sign_negative() => {
+            let d = n.to_u32().ok_or(CalcError::Overflow)?;
+            if !(2..=100_000).contains(&d) {
+                return Err(CalcError::InvalidOperation(format!(
+                    "`{op}` max denominator must be between 2 and 100000"
+                )));
+            }
+            Ok(d)
+        }
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires an integer max denominator (2..=100000)"
+        ))),
+    }
 }

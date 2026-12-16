@@ -487,12 +487,15 @@ impl Config {
                 self.defaults.angle = parse_angle(s)?;
             }
             "format" => {
-                node.reject_unknown_props(&["precision"])?;
+                node.reject_unknown_props(&["precision", "denom"])?;
                 let s = node
                     .first_str()
-                    .ok_or("`format` expects `norm`, `fix`, `sci`, or `eng`")?;
-                let prec = node.prop_i32("precision").or_else(|| node.nth_i32(1));
-                self.defaults.number_format = parse_number_format(s, prec)?;
+                    .ok_or("`format` expects `norm`, `fix`, `sci`, `eng`, `frac`, or `mixed`")?;
+                let param = node
+                    .prop_i32("precision")
+                    .or_else(|| node.prop_i32("denom"))
+                    .or_else(|| node.nth_i32(1));
+                self.defaults.number_format = parse_number_format(s, param)?;
             }
             "base" => {
                 node.reject_unknown_props(&[])?;
@@ -531,20 +534,36 @@ fn parse_angle(s: &str) -> Result<AngleMode, String> {
     }
 }
 
-fn parse_number_format(s: &str, precision: Option<i32>) -> Result<NumberFormat, String> {
+fn parse_number_format(s: &str, param: Option<i32>) -> Result<NumberFormat, String> {
     match s.trim().to_ascii_lowercase().as_str() {
         "norm" | "normal" => Ok(NumberFormat::Normal),
         "sci" | "scientific" => Ok(NumberFormat::Scientific),
         "eng" | "engineering" => Ok(NumberFormat::Engineering),
         "fix" | "fixed" => {
-            let dp = precision.unwrap_or(2);
+            let dp = param.unwrap_or(2);
             if !(0..=15).contains(&dp) {
                 return Err(format!("fixed precision must be 0..=15, got {dp}"));
             }
             Ok(NumberFormat::Fixed(dp as u32))
         }
+        "frac" | "fraction" => {
+            let d = param.unwrap_or(16);
+            if !(2..=100_000).contains(&d) {
+                return Err(format!("fraction denominator must be 2..=100000, got {d}"));
+            }
+            Ok(NumberFormat::Fraction(d as u32))
+        }
+        "mixed" => {
+            let d = param.unwrap_or(16);
+            if !(2..=100_000).contains(&d) {
+                return Err(format!(
+                    "mixed fraction denominator must be 2..=100000, got {d}"
+                ));
+            }
+            Ok(NumberFormat::Mixed(d as u32))
+        }
         _ => Err(format!(
-            "invalid number format `{s}` (expected `norm`, `fix`, `sci`, or `eng`)"
+            "invalid number format `{s}` (expected `norm`, `fix`, `sci`, `eng`, `frac`, or `mixed`)"
         )),
     }
 }
@@ -702,6 +721,17 @@ mod tests {
             Some("degC * degF to")
         );
         assert_eq!(cfg.macros.get("dbl").map(String::as_str), Some("2 *"));
+    }
+
+    #[test]
+    fn parses_fraction_and_mixed_formats() {
+        let cfg = Config::parse_kdl(r#"defaults { format "mixed" denom=16 }"#).unwrap();
+        assert_eq!(cfg.defaults.number_format, NumberFormat::Mixed(16));
+
+        let cfg = Config::parse_kdl(r#"defaults { format "frac" 64 }"#).unwrap();
+        assert_eq!(cfg.defaults.number_format, NumberFormat::Fraction(64));
+
+        assert!(Config::parse_kdl(r#"defaults { format "frac" denom=1 }"#).is_err());
     }
 
     #[test]

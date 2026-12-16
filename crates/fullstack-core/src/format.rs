@@ -15,6 +15,10 @@ pub enum NumberFormat {
     Scientific,
     /// Engineering notation (exponent is always a multiple of 3).
     Engineering,
+    /// Improper fraction snapped to divisor grid `1/denom` (reduced by gcd, e.g. `11/8`).
+    Fraction(u32),
+    /// Mixed fraction snapped to divisor grid `1/denom` (reduced by gcd, e.g. `1 3/8`).
+    Mixed(u32),
 }
 
 /// Display radix for integer scalar values.
@@ -57,6 +61,8 @@ impl FormatOptions {
             NumberFormat::Fixed(n) => pills.push(format!("FIX {n}")),
             NumberFormat::Scientific => pills.push("SCI".to_string()),
             NumberFormat::Engineering => pills.push("ENG".to_string()),
+            NumberFormat::Fraction(d) => pills.push(format!("FRAC {d}")),
+            NumberFormat::Mixed(d) => pills.push(format!("MIXED {d}")),
         }
         if self.thousands_sep {
             pills.push("SEP".to_string());
@@ -112,7 +118,108 @@ pub fn format_decimal_with(d: Decimal, opts: FormatOptions) -> String {
         }
         NumberFormat::Scientific => format_sci(norm, false),
         NumberFormat::Engineering => format_sci(norm, true),
+        NumberFormat::Fraction(max_denom) => {
+            format_fraction(norm, max_denom, false, opts.thousands_sep)
+        }
+        NumberFormat::Mixed(max_denom) => {
+            format_fraction(norm, max_denom, true, opts.thousands_sep)
+        }
     }
+}
+
+fn format_fraction(d: Decimal, denom_grid: u32, mixed: bool, thousands_sep: bool) -> String {
+    if d.is_zero() {
+        return "0".to_string();
+    }
+    if should_auto_sci(d) {
+        return format_sci(d, false);
+    }
+
+    let neg = d.is_sign_negative();
+    let abs = d.abs();
+    let Some(mut whole) = abs.trunc().to_u128() else {
+        return format_sci(d, false);
+    };
+    let frac = abs.fract();
+
+    let (mut num, mut den) = snap_divisor_grid(frac, u64::from(denom_grid.max(1)));
+    if num == den {
+        whole += 1;
+        num = 0;
+        den = 1;
+    }
+
+    let sign = if neg && (whole > 0 || num > 0) {
+        "-"
+    } else {
+        ""
+    };
+
+    if num == 0 {
+        let s = format!("{sign}{whole}");
+        return if thousands_sep {
+            insert_thousands_sep(&s)
+        } else {
+            s
+        };
+    }
+
+    if mixed {
+        if whole == 0 {
+            format!("{sign}{num}/{den}")
+        } else {
+            let w = if thousands_sep {
+                insert_thousands_sep(&whole.to_string())
+            } else {
+                whole.to_string()
+            };
+            format!("{sign}{w} {num}/{den}")
+        }
+    } else {
+        let Some(total_num) = whole
+            .checked_mul(u128::from(den))
+            .and_then(|v| v.checked_add(u128::from(num)))
+        else {
+            return format_sci(d, false);
+        };
+        let n_str = if thousands_sep {
+            insert_thousands_sep(&total_num.to_string())
+        } else {
+            total_num.to_string()
+        };
+        format!("{sign}{n_str}/{den}")
+    }
+}
+
+/// Snap fractional part `f` in `[0, 1)` to the nearest multiple of `1 / denom` and reduce by gcd.
+/// The reduced denominator always divides `denom` (e.g. `16` -> `{1,2,4,8,16}`, `24` -> `{1,2,3,4,6,8,12,24}`).
+fn snap_divisor_grid(f: Decimal, denom: u64) -> (u64, u64) {
+    if f.is_zero() || denom <= 1 {
+        return if f >= Decimal::new(5, 1) {
+            (1, 1)
+        } else {
+            (0, 1)
+        };
+    }
+    let scaled = (f * Decimal::from(denom)).round();
+    let num = scaled.to_u64().unwrap_or(0).min(denom);
+    if num == 0 {
+        return (0, 1);
+    }
+    if num == denom {
+        return (1, 1);
+    }
+    let g = gcd_u64(num, denom);
+    (num / g, denom / g)
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
 }
 
 fn should_auto_sci(d: Decimal) -> bool {

@@ -1112,3 +1112,65 @@ fn compound_unit_and_glued_quantity_literals() {
         Err(CalcError::InvalidOperation(_))
     ));
 }
+
+#[test]
+fn fraction_and_mixed_display_modes() {
+    let mut calc = Calculator::new();
+    calc.eval_line("1.375 16 frac").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "11/8");
+    assert_eq!(calc.status_pills(), vec!["FRAC 16"]);
+
+    calc.eval_line("16 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1 3/8");
+    assert_eq!(calc.status_pills(), vec!["MIXED 16"]);
+
+    // Negative values and pure fractional values (< 1).
+    calc.eval_line("clear -1.375").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "-1 3/8");
+    calc.eval_line("16 frac").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "-11/8");
+    calc.eval_line("clear -0.375 16 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "-3/8");
+
+    // Divisor-grid snapping: /16 only produces denominators dividing 16 (never 2/5!).
+    calc.eval_line("clear 0.4 16 frac").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "3/8");
+    calc.eval_line("clear 1.99 16 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "2");
+    calc.eval_line("clear 1.95 16 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1 15/16");
+
+    // Cooking grid (/24) cleanly represents halves, thirds, quarters, sixths, eighths.
+    calc.eval_line("clear 1 3 / 24 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1/3");
+    calc.eval_line("clear 2 3 / 24 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "2/3");
+    calc.eval_line("clear 0.375 24 mixed").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "3/8");
+
+    // Works seamlessly with quantities (e.g. imperial inches).
+    calc.eval_line("clear 1.37in 16 mixed").unwrap();
+    let (num, unit) = calc.format_value(calc.top().unwrap());
+    assert_eq!(num, "1 3/8");
+    assert_eq!(unit.as_deref(), Some("in"));
+
+    // Integers and zero stay clean without `/1`.
+    calc.eval_line("clear 0").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "0");
+    calc.eval_line("clear 5").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "5");
+
+    // Invalid max denominators fail cleanly.
+    assert!(matches!(
+        calc.eval_line("1 frac"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("100001 mixed"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("2.5 frac"),
+        Err(CalcError::InvalidOperation(_))
+    ));
+}

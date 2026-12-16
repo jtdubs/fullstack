@@ -112,6 +112,24 @@ impl ModeBar {
         }
 
         format_box.append(&Separator::new(Orientation::Horizontal));
+        for (fmt, label, cmd) in [
+            (NumberFormat::Fraction(16), "Fraction (/16)", "16 frac"),
+            (NumberFormat::Fraction(24), "Fraction (/24)", "24 frac"),
+            (NumberFormat::Mixed(16), "Mixed (/16)", "16 mixed"),
+            (NumberFormat::Mixed(24), "Mixed (/24)", "24 mixed"),
+            (NumberFormat::Mixed(64), "Mixed (/64)", "64 mixed"),
+        ] {
+            let btn = build_menu_item(label, cmd);
+            let pending = Rc::clone(&format_pending);
+            let pop = format_popover.clone();
+            btn.connect_clicked(move |_| {
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
+            });
+            format_box.append(&btn);
+            format_items.push((fmt, btn));
+        }
+
+        format_box.append(&Separator::new(Orientation::Horizontal));
         let sep_btn = build_menu_item("Thousands (,)", "sep");
         {
             let pending = Rc::clone(&format_pending);
@@ -327,6 +345,8 @@ impl ModeBar {
             NumberFormat::Fixed(n) => format!("FIX {n}"),
             NumberFormat::Scientific => "SCI".to_string(),
             NumberFormat::Engineering => "ENG".to_string(),
+            NumberFormat::Fraction(d) => format!("FRAC {d}"),
+            NumberFormat::Mixed(d) => format!("MIXED {d}"),
         };
         let fmt_label = if opts.thousands_sep {
             format!("{base_fmt} ,")

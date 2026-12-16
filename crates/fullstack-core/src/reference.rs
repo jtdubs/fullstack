@@ -681,6 +681,22 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Modes",
+        "frac",
+        "",
+        "d ->",
+        "Improper fraction snapped to 1/d grid (e.g. `16 frac`, `24 frac`)",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Modes",
+        "mixed",
+        "",
+        "d ->",
+        "Mixed fraction snapped to 1/d grid (e.g. `16 mixed`, `24 mixed`)",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Modes",
         "sep",
         "",
         "",

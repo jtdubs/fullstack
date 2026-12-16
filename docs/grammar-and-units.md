@@ -55,8 +55,8 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
   `eval`/`exec`, `sum`, `mean`/`avg`, `smin`/`minimum`, `smax`/`maximum`/`max`, `median`/`med`,
   `prod`, `stdev`/`sdev`, `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter
   = `dup`)
-- **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `sep` (thousands separators toggle),
-  `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
+- **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `D frac`, `D mixed`, `sep` (thousands
+  separators toggle), `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
 - **Variables & Macros**: `'name` (push `Ident`), `[...]` (push `Block`), `store`/`sto`,
   `load`/`ld`, `vars`, `del` (bare name pushes values or auto-executes stored/config blocks)
 - **Units**: `to`, `scalar`, `simplify`, `si`
