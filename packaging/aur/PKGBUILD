@@ -1,6 +1,6 @@
 # Maintainer: jtdubs <jtdubs@gmail.com>
 pkgname=fullstack
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="A minimal, command-driven RPN calculator with dimensional units — GUI and CLI"
 arch=('x86_64' 'aarch64')

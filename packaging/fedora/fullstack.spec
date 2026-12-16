@@ -1,5 +1,5 @@
 Name:           fullstack
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        A minimal, command-driven RPN calculator with dimensional units — GUI and CLI
 
@@ -46,5 +46,8 @@ install -Dm644 docs/man/fscalc.1 %{buildroot}%{_mandir}/man1/fscalc.1
 %{_mandir}/man1/fscalc.1*
 
 %changelog
+* Wed Dec 16 2026 jtdubs <jtdubs@gmail.com> - 0.2.0-1
+- Release v0.2.0: hybrid exact rational & 256-bit float engine, compound/glued units, blocks & macros, 1D lists & vectors, complex numbers, numerical solve/integrate, financial TVM, and mdBook documentation.
+
 * Mon Dec 14 2026 jtdubs <jtdubs@gmail.com> - 0.1.0-1
 - Initial Fedora RPM packaging for fullstack and fscalc with desktop integration and man pages.
