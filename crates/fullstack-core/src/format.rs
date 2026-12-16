@@ -422,6 +422,38 @@ fn insert_thousands_sep(s: &str) -> String {
     out
 }
 
+/// Compact single-line multi-base summary for programmer modes (`Hex`/`Bin`/`Oct`).
+///
+/// Returns `None` in `Dec` mode or when `n` is not an exact `i128` integer.
+pub fn format_multibase_summary(n: &Number, active_base: NumberBase) -> Option<String> {
+    if active_base == NumberBase::Dec {
+        return None;
+    }
+    let i = n.to_i128_exact()?;
+    let mag = i.unsigned_abs();
+    let bit_len = 128 - mag.leading_zeros();
+
+    let mut parts = Vec::with_capacity(4);
+    for (base, label) in [
+        (NumberBase::Dec, "DEC"),
+        (NumberBase::Hex, "HEX"),
+        (NumberBase::Oct, "OCT"),
+        (NumberBase::Bin, "BIN"),
+    ] {
+        if base == active_base {
+            continue;
+        }
+        if base == NumberBase::Bin && bit_len > 32 {
+            continue;
+        }
+        parts.push(format!("{label} {}", format_radix(i, base)));
+    }
+    if i >= 0 {
+        parts.push(format!("{bit_len}b"));
+    }
+    Some(parts.join("  ·  "))
+}
+
 fn format_radix(n: i128, base: NumberBase) -> String {
     let sign = if n < 0 { "-" } else { "" };
     let mag = n.unsigned_abs();

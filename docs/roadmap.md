@@ -68,26 +68,29 @@ RPN calculator while preserving its lightweight, offline, keyboard-first design.
   (`PREFIX`/`DESTDIR`), `.deb` packaging via `cargo-deb`, AUR `PKGBUILD`, Fedora RPM spec, Nix
   flake, and tag-driven GitHub Releases.
 
----
-
-## Upcoming Phases
-
-### Phase 5: Everyday, Scientific & Programmer Completeness
+### Phase 5: Everyday, Scientific & Programmer Completeness (Done)
 
 - **Percentage ergonomics:** Postfix percentage operations (`pct`, `pctchg`, `pcttot`) alongside
   existing `%` modulo.
 - **Expanded math & number theory:** Inverse hyperbolic functions (`asinh`, `acosh`, `atanh`),
-  combinatorics (`nCr`/`comb`, `nPr`/`perm`), `cbrt`, `logn` (arbitrary base), binary `min`/`max`,
+  combinatorics (`nCr`/`comb`, `nPr`/`perm`), `cbrt`, `logn` (arbitrary base), binary `min2`/`max2`,
   `clamp`, `sign`, `trunc`, `fract`, `rand`, and integer number theory (`isprime`, `factor`).
-- **Expanded constants & engineering units:** Grow physical and mathematical constants from 6 to
-  ~25–30 properly dimensioned values (`tau`, `phi`, `h`, `hbar`, `G`, `q_e`, `R`, `eps0`, `mu0`,
-  `sigma`, `m_e`, `m_p`, `amu`, etc.) and audit engineering units (`rpm`, `Nm`, `lm`/`lx`, `kWh`,
-  US vs. Imperial clarity).
+- **Expanded constants & engineering units:** Grew physical and mathematical constants from 6 to
+  26 properly dimensioned values (`tau`, `phi`, `h_P`/`hplanck`, `hbar`, `q_e`, `G`, `R`, `eps0`,
+  `mu0`, `Z0`, `k_e`, `faraday`, `sigma_sb`, `alpha`, `m_e`, `m_p`, `m_n`, `amu`, `a0`, `atm0`) and
+  added engineering/Imperial units (`rpm`, `Nm`, `Torr`, `lm`/`lux`, `GWh`, SI-prefixed `eV`, `pc`,
+  `angstrom`, `gal_uk`, `pt_uk`, `floz_uk`, `ton_uk`).
 - **Stack manipulation & input ergonomics:** `roll` / `rolld`, `nip`, `tuck`, `2dup`, `2drop`,
-  `dropn`, `rev`, and smarter clipboard paste (thousands separators, multi-line numbers).
-- **HMS / DMS conversions:** `->hms` / `hms->` for `HH:MM:SS` and `DD°M'S"` workflows.
-- **Unobtrusive multi-base programmer readout:** Glanceable `HEX` / `DEC` / `OCT` / `BIN` view of
-  top-of-stack integers without adding clutter in `DEC` mode.
+  `dropn`, `reverse`, and smart clipboard paste (strips thousands separators and collapses
+  multi-line lists).
+- **HMS / DMS conversions:** `->hms` / `hms->` (and `->dms` / `dms->`) for `HH:MM:SS` and
+  `DD°M'S"` workflows.
+- **Unobtrusive multi-base programmer readout:** Contextual single-line `HEX` / `DEC` / `OCT` /
+  `BIN` + bit-width readout of top-of-stack integers, completely hidden in `DEC` mode.
+
+---
+
+## Upcoming Phases
 
 ### Phase 6: Financial, Numerical Blocks & Complex Numbers
 

@@ -38,6 +38,7 @@ pub fn canonical_si_unit(dim: Dimension) -> Option<(&'static str, Dimension, boo
         Dimension::INDUCTANCE => Some(("H", dim, true)),
         Dimension::MAGNETIC_FLUX => Some(("Wb", dim, true)),
         Dimension::MAGNETIC_FLUX_DENSITY => Some(("T", dim, true)),
+        Dimension::ILLUMINANCE => Some(("lux", dim, true)),
         _ => None,
     }
 }
@@ -172,6 +173,16 @@ fn build_registry() -> UnitRegistry {
         single_unit("ly", Dimension::LENGTH, dec("9460730472580800")),
         &["ly"],
     );
+    register_aliases(
+        &mut map,
+        single_unit("pc", Dimension::LENGTH, dec("30856775814913673")),
+        &["pc", "parsec", "parsecs"],
+    );
+    register_aliases(
+        &mut map,
+        single_unit("angstrom", Dimension::LENGTH, dec("0.0000000001")),
+        &["angstrom", "angstroms", "Å"],
+    );
 
     // --- Mass (SI base: kg, so 1 g = 0.001 kg) ---
     register_si_prefixed(&mut map, "g", Dimension::MASS, dec("0.001"), false);
@@ -208,7 +219,12 @@ fn build_registry() -> UnitRegistry {
     register_aliases(
         &mut map,
         single_unit("ton", Dimension::MASS, dec("907.18474")),
-        &["ton", "tons"],
+        &["ton", "tons", "ton_us"],
+    );
+    register_aliases(
+        &mut map,
+        single_unit("ton_uk", Dimension::MASS, dec("1016.0469088")),
+        &["ton_uk", "longton"],
     );
 
     // --- Time (SI base: s) ---
@@ -303,7 +319,12 @@ fn build_registry() -> UnitRegistry {
     register_aliases(
         &mut map,
         single_unit("gal", Dimension::VOLUME, dec("0.003785411784")),
-        &["gal", "gallon", "gallons"],
+        &["gal", "gallon", "gallons", "gal_us"],
+    );
+    register_aliases(
+        &mut map,
+        single_unit("gal_uk", Dimension::VOLUME, dec("0.00454609")),
+        &["gal_uk", "impgal"],
     );
     register_aliases(
         &mut map,
@@ -317,6 +338,11 @@ fn build_registry() -> UnitRegistry {
     );
     register_aliases(
         &mut map,
+        single_unit("pt_uk", Dimension::VOLUME, dec("0.00056826125")),
+        &["pt_uk", "imppt"],
+    );
+    register_aliases(
+        &mut map,
         single_unit("cup", Dimension::VOLUME, dec("0.0002365882365")),
         &["cup", "cups"],
     );
@@ -324,6 +350,11 @@ fn build_registry() -> UnitRegistry {
         &mut map,
         single_unit("floz", Dimension::VOLUME, dec("0.0000295735295625")),
         &["floz"],
+    );
+    register_aliases(
+        &mut map,
+        single_unit("floz_uk", Dimension::VOLUME, dec("0.0000284130625")),
+        &["floz_uk", "impfloz"],
     );
     register_aliases(
         &mut map,
@@ -480,8 +511,21 @@ fn build_registry() -> UnitRegistry {
     register_si_prefixed(&mut map, "A", Dimension::CURRENT, Number::one(), false);
     register_si_prefixed(&mut map, "mol", Dimension::AMOUNT, Number::one(), false);
     register_si_prefixed(&mut map, "cd", Dimension::LUMINOSITY, Number::one(), false);
+    register_si_prefixed(&mut map, "lm", Dimension::LUMINOSITY, Number::one(), false);
+    register_si_prefixed(
+        &mut map,
+        "lux",
+        Dimension::ILLUMINANCE,
+        Number::one(),
+        false,
+    );
 
     register_si_prefixed(&mut map, "Hz", Dimension::FREQUENCY, Number::one(), false);
+    register_aliases(
+        &mut map,
+        single_unit("rpm", Dimension::FREQUENCY, Number::from_ratio(1, 60)),
+        &["rpm"],
+    );
     register_si_prefixed(&mut map, "N", Dimension::FORCE, Number::one(), false);
     register_aliases(
         &mut map,
@@ -515,8 +559,22 @@ fn build_registry() -> UnitRegistry {
         single_unit("mmHg", Dimension::PRESSURE, dec("133.322387415")),
         &["mmHg"],
     );
+    register_aliases(
+        &mut map,
+        single_unit(
+            "Torr",
+            Dimension::PRESSURE,
+            Number::from_ratio(101_325, 760),
+        ),
+        &["Torr", "torr"],
+    );
 
     register_si_prefixed(&mut map, "J", Dimension::ENERGY, Number::one(), false);
+    register_aliases(
+        &mut map,
+        single_unit("Nm", Dimension::ENERGY, Number::one()),
+        &["Nm"],
+    );
     register_aliases(
         &mut map,
         single_unit("cal", Dimension::ENERGY, dec("4.184")),
@@ -544,17 +602,20 @@ fn build_registry() -> UnitRegistry {
     );
     register_aliases(
         &mut map,
-        single_unit("BTU", Dimension::ENERGY, dec("1055.05585262")),
-        &["BTU", "btu"],
+        single_unit("GWh", Dimension::ENERGY, dec("3600000000000")),
+        &["GWh"],
     );
     register_aliases(
         &mut map,
-        single_unit(
-            "eV",
-            Dimension::ENERGY,
-            dec("0.0000000000000000001602176634"),
-        ),
-        &["eV"],
+        single_unit("BTU", Dimension::ENERGY, dec("1055.05585262")),
+        &["BTU", "btu"],
+    );
+    register_si_prefixed(
+        &mut map,
+        "eV",
+        Dimension::ENERGY,
+        dec("0.0000000000000000001602176634"),
+        false,
     );
 
     register_si_prefixed(&mut map, "W", Dimension::POWER, Number::one(), false);

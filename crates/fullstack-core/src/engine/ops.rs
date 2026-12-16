@@ -1,3 +1,9 @@
+use std::cmp::Ordering;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+
+use dashu_int::UBig;
+
 use super::{AngleMode, EvalCtx, Value};
 use crate::error::CalcError;
 use crate::format::{NumberBase, NumberFormat};
@@ -120,10 +126,15 @@ fn saves_last_x(cmd: &Command) -> bool {
             | Command::Div
             | Command::Pow
             | Command::Mod
+            | Command::Pct
+            | Command::PctChg
+            | Command::PctTot
             | Command::Neg
             | Command::Inv
             | Command::Sqrt
+            | Command::Cbrt
             | Command::Abs
+            | Command::Sign
             | Command::Sin
             | Command::Cos
             | Command::Tan
@@ -133,18 +144,33 @@ fn saves_last_x(cmd: &Command) -> bool {
             | Command::Atan2
             | Command::Hypot
             | Command::Fact
+            | Command::Comb
+            | Command::Perm
             | Command::Gcd
             | Command::Lcm
+            | Command::IsPrime
+            | Command::Factor
             | Command::Sinh
             | Command::Cosh
             | Command::Tanh
+            | Command::Asinh
+            | Command::Acosh
+            | Command::Atanh
             | Command::Ln
             | Command::Log10
             | Command::Log2
+            | Command::LogN
             | Command::Exp
             | Command::Floor
             | Command::Ceil
             | Command::Round
+            | Command::Trunc
+            | Command::Fract
+            | Command::Min2
+            | Command::Max2
+            | Command::Clamp
+            | Command::ToHms
+            | Command::FromHms
             | Command::BitAnd
             | Command::BitOr
             | Command::BitXor
@@ -217,6 +243,20 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let (lhs, rhs) = pop2(stack, "%")?;
             stack.push(eval_mod(lhs, rhs)?);
         }
+        Command::Pct => {
+            let (base, pct) = pop2(stack, "pct")?;
+            let part = eval_pct(&base, pct)?;
+            stack.push(base);
+            stack.push(part);
+        }
+        Command::PctChg => {
+            let (old, new) = pop2(stack, "pctchg")?;
+            stack.push(eval_pct_chg(old, new)?);
+        }
+        Command::PctTot => {
+            let (total, part) = pop2(stack, "pcttot")?;
+            stack.push(eval_pct_tot(total, part)?);
+        }
         Command::Neg => {
             let v = pop1(stack, "neg")?;
             let out = match v {
@@ -238,6 +278,10 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "sqrt")?;
             stack.push(eval_sqrt(v)?);
         }
+        Command::Cbrt => {
+            let v = pop1(stack, "cbrt")?;
+            stack.push(eval_cbrt(v)?);
+        }
         Command::Abs => {
             let v = pop1(stack, "abs")?;
             let out = match v {
@@ -246,6 +290,18 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
                 Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
                     return Err(CalcError::InvalidOperation(
                         "cannot take abs of a bare unit, identifier, or block".into(),
+                    ));
+                }
+            };
+            stack.push(out);
+        }
+        Command::Sign => {
+            let v = pop1(stack, "sign")?;
+            let out = match v {
+                Value::Scalar(n) | Value::Quantity(n, _) => Value::Scalar(n.signum()),
+                Value::Unit(_) | Value::Ident(_) | Value::Block(_) => {
+                    return Err(CalcError::InvalidOperation(
+                        "cannot take sign of a bare unit, identifier, or block".into(),
                     ));
                 }
             };
@@ -269,6 +325,14 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let v = pop1(stack, "!")?;
             stack.push(eval_fact(v)?);
         }
+        Command::Comb => {
+            let (n, k) = pop2(stack, "comb")?;
+            stack.push(eval_comb(n, k)?);
+        }
+        Command::Perm => {
+            let (n, k) = pop2(stack, "perm")?;
+            stack.push(eval_perm(n, k)?);
+        }
         Command::Gcd => {
             let (a, b) = pop2(stack, "gcd")?;
             stack.push(eval_gcd(a, b)?);
@@ -277,16 +341,68 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let (a, b) = pop2(stack, "lcm")?;
             stack.push(eval_lcm(a, b)?);
         }
+        Command::IsPrime => {
+            let v = pop1(stack, "isprime")?;
+            stack.push(eval_is_prime(v)?);
+        }
+        Command::Factor => {
+            let v = pop1(stack, "factor")?;
+            let factors = eval_factor(v)?;
+            for p in factors {
+                stack.push(Value::Scalar(Number::from_u64(p)));
+            }
+        }
         Command::Sinh => apply_scalar_unary(stack, "sinh", Number::sinh)?,
         Command::Cosh => apply_scalar_unary(stack, "cosh", Number::cosh)?,
         Command::Tanh => apply_scalar_unary(stack, "tanh", Number::tanh)?,
+        Command::Asinh => apply_scalar_unary(stack, "asinh", Number::asinh)?,
+        Command::Acosh => apply_scalar_unary(stack, "acosh", Number::acosh)?,
+        Command::Atanh => apply_scalar_unary(stack, "atanh", Number::atanh)?,
         Command::Ln => apply_scalar_unary(stack, "ln", Number::ln)?,
         Command::Log10 => apply_scalar_unary(stack, "log10", Number::log10)?,
         Command::Log2 => apply_scalar_unary(stack, "log2", Number::log2)?,
+        Command::LogN => {
+            let (x, base) = pop2(stack, "logn")?;
+            stack.push(eval_logn(x, base)?);
+        }
         Command::Exp => apply_scalar_unary(stack, "exp", Number::exp)?,
         Command::Floor => apply_rounding(stack, "floor", Number::floor)?,
         Command::Ceil => apply_rounding(stack, "ceil", Number::ceil)?,
         Command::Round => apply_rounding(stack, "round", Number::round)?,
+        Command::Trunc => apply_rounding(stack, "trunc", Number::trunc)?,
+        Command::Fract => apply_rounding(stack, "fract", Number::fract)?,
+        Command::Min2 => {
+            let (a, b) = pop2(stack, "min2")?;
+            stack.push(eval_min2_max2(a, b, false)?);
+        }
+        Command::Max2 => {
+            let (a, b) = pop2(stack, "max2")?;
+            stack.push(eval_min2_max2(a, b, true)?);
+        }
+        Command::Clamp => {
+            if stack.len() < 3 {
+                return Err(CalcError::StackUnderflow {
+                    op: "clamp".into(),
+                    needed: 3,
+                    available: stack.len(),
+                });
+            }
+            let hi = stack.pop().expect("len >= 3");
+            let lo = stack.pop().expect("len >= 3");
+            let x = stack.pop().expect("len >= 3");
+            stack.push(eval_clamp(x, lo, hi)?);
+        }
+        Command::Rand => {
+            stack.push(Value::Scalar(eval_rand()));
+        }
+        Command::ToHms => {
+            let v = pop1(stack, "->hms")?;
+            stack.push(eval_to_hms(v)?);
+        }
+        Command::FromHms => {
+            let v = pop1(stack, "hms->")?;
+            stack.push(eval_from_hms(v)?);
+        }
 
         // --- Bitwise operations ---
         Command::BitAnd => apply_bitwise_bin(stack, "and", |a, b| a & b)?,
@@ -406,6 +522,70 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let len = stack.len();
             let third = stack.remove(len - 3);
             stack.push(third);
+        }
+        Command::Roll => {
+            let level = pop_stack_level(stack, "roll")?;
+            let len = stack.len();
+            let item = stack.remove(len - level);
+            stack.push(item);
+        }
+        Command::RollD => {
+            let level = pop_stack_level(stack, "rolld")?;
+            let top = stack.pop().expect("len >= level >= 1");
+            let insert_at = stack.len() + 1 - level;
+            stack.insert(insert_at, top);
+        }
+        Command::Nip => {
+            let (_a, b) = pop2(stack, "nip")?;
+            stack.push(b);
+        }
+        Command::Tuck => {
+            let (a, b) = pop2(stack, "tuck")?;
+            stack.push(b.clone());
+            stack.push(a);
+            stack.push(b);
+        }
+        Command::Dup2 => {
+            if stack.len() < 2 {
+                return Err(CalcError::StackUnderflow {
+                    op: "2dup".into(),
+                    needed: 2,
+                    available: stack.len(),
+                });
+            }
+            let a = stack[stack.len() - 2].clone();
+            let b = stack[stack.len() - 1].clone();
+            stack.push(a);
+            stack.push(b);
+        }
+        Command::Drop2 => {
+            pop2(stack, "2drop")?;
+        }
+        Command::DropN => {
+            let count_val = pop1(stack, "dropn")?;
+            let count = match count_val {
+                Value::Scalar(n) if n.is_integer() && !n.is_negative() => {
+                    let u = n.to_u64_exact().ok_or(CalcError::Overflow)?;
+                    usize::try_from(u).map_err(|_| CalcError::Overflow)?
+                }
+                _ => {
+                    return Err(CalcError::InvalidOperation(
+                        "`dropn` requires a non-negative integer count".into(),
+                    ));
+                }
+            };
+            if count > stack.len() {
+                return Err(CalcError::StackUnderflow {
+                    op: "dropn".into(),
+                    needed: count,
+                    available: stack.len(),
+                });
+            }
+            let new_len = stack.len() - count;
+            stack.truncate(new_len);
+        }
+        Command::Reverse => {
+            stack.reverse();
         }
         Command::Depth => {
             stack.push(Value::Scalar(Number::from_usize(stack.len())));
@@ -836,39 +1016,136 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
         Command::Pi => {
             stack.push(Value::Scalar(Number::pi()));
         }
+        Command::Tau => {
+            stack.push(Value::Scalar(Number::tau()));
+        }
+        Command::Phi => {
+            stack.push(Value::Scalar(Number::phi()));
+        }
         Command::EulerE => {
             stack.push(Value::Scalar(Number::e()));
         }
         Command::SpeedOfLight => {
-            let m = registry::lookup("m").unwrap();
-            let s = registry::lookup("s").unwrap();
-            let (_, _, m_per_s) = m.combine(&s, true)?;
-            stack.push(Value::Quantity(Number::from_i64(299_792_458), m_per_s));
+            stack.push(const_qty(Number::from_i64(299_792_458), "m/s")?);
         }
         Command::StdGravity => {
-            let m = registry::lookup("m").unwrap();
-            let s2 = registry::lookup("s").unwrap().powi(2)?;
-            let (_, _, m_per_s2) = m.combine(&s2, true)?;
-            stack.push(Value::Quantity(
-                Number::from_ratio(980_665, 100_000),
-                m_per_s2,
-            ));
+            stack.push(const_qty(Number::from_ratio(980_665, 100_000), "m/s^2")?);
         }
         Command::Avogadro => {
-            let mol_inv = registry::lookup("mol").unwrap().powi(-1)?;
-            stack.push(Value::Quantity(
+            stack.push(const_qty(
                 Number::from_static_decimal("6.02214076e23"),
-                mol_inv,
-            ));
+                "mol^-1",
+            )?);
         }
         Command::Boltzmann => {
-            let j = registry::lookup("J").unwrap();
-            let k = registry::lookup("K").unwrap();
-            let (_, _, j_per_k) = j.combine(&k, true)?;
-            stack.push(Value::Quantity(
+            stack.push(const_qty(
                 Number::from_static_decimal("1.380649e-23"),
-                j_per_k,
-            ));
+                "J/K",
+            )?);
+        }
+        Command::Planck => {
+            stack.push(const_qty(
+                Number::from_static_decimal("6.62607015e-34"),
+                "J*s",
+            )?);
+        }
+        Command::ReducedPlanck => {
+            let val = Number::from_static_decimal("6.62607015e-34").checked_div(&Number::tau())?;
+            stack.push(const_qty(val, "J*s")?);
+        }
+        Command::ElemCharge => {
+            stack.push(const_qty(
+                Number::from_static_decimal("1.602176634e-19"),
+                "C",
+            )?);
+        }
+        Command::GravConst => {
+            stack.push(const_qty(
+                Number::from_static_decimal("6.67430e-11"),
+                "m^3/(kg*s^2)",
+            )?);
+        }
+        Command::GasConst => {
+            // Exact 2019 SI: R = Na * k_B = 8.31446261815324 J/(mol*K)
+            stack.push(const_qty(
+                Number::from_static_decimal("8.31446261815324"),
+                "J/(mol*K)",
+            )?);
+        }
+        Command::VacuumPermittivity => {
+            stack.push(const_qty(
+                Number::from_static_decimal("8.8541878188e-12"),
+                "F/m",
+            )?);
+        }
+        Command::VacuumPermeability => {
+            stack.push(const_qty(
+                Number::from_static_decimal("1.25663706127e-6"),
+                "H/m",
+            )?);
+        }
+        Command::VacuumImpedance => {
+            stack.push(const_qty(
+                Number::from_static_decimal("376.730313412"),
+                "ohm",
+            )?);
+        }
+        Command::CoulombConst => {
+            stack.push(const_qty(
+                Number::from_static_decimal("8.9875517923e9"),
+                "N*m^2/C^2",
+            )?);
+        }
+        Command::Faraday => {
+            // Exact 2019 SI: F = Na * q_e = 96485.3321233100184 C/mol
+            stack.push(const_qty(
+                Number::from_static_decimal("96485.3321233100184"),
+                "C/mol",
+            )?);
+        }
+        Command::StefanBoltzmann => {
+            stack.push(const_qty(
+                Number::from_static_decimal("5.670374419e-8"),
+                "W/(m^2*K^4)",
+            )?);
+        }
+        Command::FineStructure => {
+            stack.push(Value::Scalar(Number::from_static_decimal(
+                "7.2973525643e-3",
+            )));
+        }
+        Command::ElectronMass => {
+            stack.push(const_qty(
+                Number::from_static_decimal("9.1093837139e-31"),
+                "kg",
+            )?);
+        }
+        Command::ProtonMass => {
+            stack.push(const_qty(
+                Number::from_static_decimal("1.67262192595e-27"),
+                "kg",
+            )?);
+        }
+        Command::NeutronMass => {
+            stack.push(const_qty(
+                Number::from_static_decimal("1.67492750056e-27"),
+                "kg",
+            )?);
+        }
+        Command::AtomicMassUnit => {
+            stack.push(const_qty(
+                Number::from_static_decimal("1.66053906892e-27"),
+                "kg",
+            )?);
+        }
+        Command::BohrRadius => {
+            stack.push(const_qty(
+                Number::from_static_decimal("5.29177210544e-11"),
+                "m",
+            )?);
+        }
+        Command::StdAtm => {
+            stack.push(const_qty(Number::from_i64(101_325), "Pa")?);
         }
     }
     if tracks_last_x {
@@ -1589,4 +1866,517 @@ fn pop_frac_denom(stack: &mut Vec<Value>, op: &str) -> Result<u32, CalcError> {
             "`{op}` requires an integer max denominator (2..=100000)"
         ))),
     }
+}
+
+fn const_qty(val: Number, unit_str: &str) -> Result<Value, CalcError> {
+    let mut tokens = lexer::tokenize(unit_str)?;
+    match tokens.pop() {
+        Some(Token::Unit(u)) if tokens.is_empty() => Ok(Value::Quantity(val, u)),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "invalid constant unit `{unit_str}`"
+        ))),
+    }
+}
+
+fn pop_stack_level(stack: &mut Vec<Value>, op: &str) -> Result<usize, CalcError> {
+    let idx_val = pop1(stack, op)?;
+    let level = match idx_val {
+        Value::Scalar(n) if n.is_integer() && n.is_positive() => {
+            let u = n.to_u64_exact().ok_or(CalcError::Overflow)?;
+            usize::try_from(u).map_err(|_| CalcError::Overflow)?
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(format!(
+                "`{op}` requires a positive integer stack level (1 = top)"
+            )));
+        }
+    };
+    if level > stack.len() {
+        return Err(CalcError::StackUnderflow {
+            op: op.into(),
+            needed: level,
+            available: stack.len(),
+        });
+    }
+    Ok(level)
+}
+
+fn eval_pct(base: &Value, pct: Value) -> Result<Value, CalcError> {
+    let p = match pct {
+        Value::Scalar(n) => n,
+        _ => {
+            return Err(CalcError::InvalidOperation(
+                "`pct` expects a dimensionless percentage scalar on top of the stack".into(),
+            ));
+        }
+    };
+    let factor = p.checked_div(&Number::from_i64(100))?;
+    match base {
+        Value::Scalar(b) => Ok(Value::Scalar(b.checked_mul(&factor)?)),
+        Value::Quantity(b, u) => {
+            reject_affine_temp(u, "pct")?;
+            Ok(Value::Quantity(b.checked_mul(&factor)?, u.clone()))
+        }
+        Value::Unit(_) | Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+            "cannot compute `pct` of a bare unit, identifier, or block".into(),
+        )),
+    }
+}
+
+fn eval_pct_chg(old: Value, new: Value) -> Result<Value, CalcError> {
+    let (a, b) = extract_compatible_pair(old, new, "pctchg")?;
+    if a.is_zero() {
+        return Err(CalcError::DivisionByZero);
+    }
+    let diff = b.checked_sub(&a)?;
+    let ratio = diff.checked_div(&a)?;
+    Ok(Value::Scalar(ratio.checked_mul(&Number::from_i64(100))?))
+}
+
+fn eval_pct_tot(total: Value, part: Value) -> Result<Value, CalcError> {
+    let (tot, p) = extract_compatible_pair(total, part, "pcttot")?;
+    if tot.is_zero() {
+        return Err(CalcError::DivisionByZero);
+    }
+    let ratio = p.checked_div(&tot)?;
+    Ok(Value::Scalar(ratio.checked_mul(&Number::from_i64(100))?))
+}
+
+fn extract_compatible_pair(
+    lhs: Value,
+    rhs: Value,
+    op: &'static str,
+) -> Result<(Number, Number), CalcError> {
+    match (lhs, rhs) {
+        (Value::Scalar(a), Value::Scalar(b)) => Ok((a, b)),
+        (Value::Quantity(a, ua), Value::Quantity(b, ub)) => {
+            if ua.dim != ub.dim {
+                return Err(CalcError::DimensionMismatch {
+                    op,
+                    lhs: ua.dim,
+                    rhs: ub.dim,
+                });
+            }
+            reject_affine_temp(&ua, op)?;
+            reject_affine_temp(&ub, op)?;
+            let b_conv = ub.convert_value(&b, &ua)?;
+            Ok((a, b_conv))
+        }
+        (Value::Quantity(_, ua), Value::Scalar(_)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: ua.dim,
+            rhs: Dimension::ZERO,
+        }),
+        (Value::Scalar(_), Value::Quantity(_, ub)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: Dimension::ZERO,
+            rhs: ub.dim,
+        }),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires scalars or dimensionally compatible quantities"
+        ))),
+    }
+}
+
+fn eval_cbrt(v: Value) -> Result<Value, CalcError> {
+    match v {
+        Value::Scalar(n) => Ok(Value::Scalar(n.cbrt()?)),
+        Value::Quantity(n, u) => {
+            reject_affine_temp(&u, "cbrt")?;
+            let root_n = n.cbrt()?;
+            let (scale_adj, new_u) = u.cbrt()?;
+            let r = root_n.checked_mul(&scale_adj)?;
+            Ok(Value::Quantity(r, new_u))
+        }
+        Value::Unit(u) => {
+            let (scale_adj, new_u) = u.cbrt()?;
+            if !scale_adj.is_one() {
+                return Err(CalcError::InvalidOperation(
+                    "cannot take cbrt of a bare unit with a non-unitary scale factor; attach a value first"
+                        .into(),
+                ));
+            }
+            Ok(Value::Unit(new_u))
+        }
+        Value::Ident(_) | Value::Block(_) => Err(CalcError::InvalidOperation(
+            "cannot take cbrt of an identifier or block".into(),
+        )),
+    }
+}
+
+fn eval_logn(x: Value, base: Value) -> Result<Value, CalcError> {
+    match (x, base) {
+        (Value::Scalar(xv), Value::Scalar(bv)) => Ok(Value::Scalar(xv.log_base(&bv)?)),
+        _ => Err(CalcError::InvalidOperation(
+            "`logn` requires dimensionless scalars (x base logn)".into(),
+        )),
+    }
+}
+
+fn extract_nk(n_val: Value, k_val: Value, op: &str) -> Result<(u64, u64), CalcError> {
+    let n = match n_val {
+        Value::Scalar(v) if v.is_integer() && !v.is_negative() => {
+            v.to_u64_exact().ok_or(CalcError::Overflow)?
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(format!(
+                "`{op}` requires non-negative integer arguments (n k {op})"
+            )));
+        }
+    };
+    let k = match k_val {
+        Value::Scalar(v) if v.is_integer() && !v.is_negative() => {
+            v.to_u64_exact().ok_or(CalcError::Overflow)?
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(format!(
+                "`{op}` requires non-negative integer arguments (n k {op})"
+            )));
+        }
+    };
+    if n > MAX_FACTORIAL_N {
+        return Err(CalcError::Overflow);
+    }
+    if k > n {
+        return Err(CalcError::MathDomainError(format!(
+            "`{op}` requires 0 <= k <= n"
+        )));
+    }
+    Ok((n, k))
+}
+
+fn eval_comb(n_val: Value, k_val: Value) -> Result<Value, CalcError> {
+    let (n, k) = extract_nk(n_val, k_val, "comb")?;
+    let k = k.min(n - k);
+    let mut acc = UBig::ONE;
+    for i in 1..=k {
+        acc = (acc * UBig::from(n - k + i)) / UBig::from(i);
+    }
+    Ok(Value::Scalar(Number::from_ubig(acc)?))
+}
+
+fn eval_perm(n_val: Value, k_val: Value) -> Result<Value, CalcError> {
+    let (n, k) = extract_nk(n_val, k_val, "perm")?;
+    let mut acc = UBig::ONE;
+    for i in (n - k + 1)..=n {
+        acc *= UBig::from(i);
+    }
+    Ok(Value::Scalar(Number::from_ubig(acc)?))
+}
+
+fn eval_min2_max2(a: Value, b: Value, take_max: bool) -> Result<Value, CalcError> {
+    let op = if take_max { "max2" } else { "min2" };
+    match (a, b) {
+        (Value::Scalar(x), Value::Scalar(y)) => {
+            let pick_y = if take_max {
+                y.cmp_numeric(&x) == Ordering::Greater
+            } else {
+                y.cmp_numeric(&x) == Ordering::Less
+            };
+            Ok(Value::Scalar(if pick_y { y } else { x }))
+        }
+        (Value::Quantity(x, ux), Value::Quantity(y, uy)) => {
+            if ux.dim != uy.dim {
+                return Err(CalcError::DimensionMismatch {
+                    op,
+                    lhs: ux.dim,
+                    rhs: uy.dim,
+                });
+            }
+            let y_conv = uy.convert_value(&y, &ux)?;
+            let pick_y = if take_max {
+                y_conv.cmp_numeric(&x) == Ordering::Greater
+            } else {
+                y_conv.cmp_numeric(&x) == Ordering::Less
+            };
+            Ok(Value::Quantity(if pick_y { y_conv } else { x }, ux))
+        }
+        (Value::Quantity(_, ux), Value::Scalar(_)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: ux.dim,
+            rhs: Dimension::ZERO,
+        }),
+        (Value::Scalar(_), Value::Quantity(_, uy)) => Err(CalcError::DimensionMismatch {
+            op,
+            lhs: Dimension::ZERO,
+            rhs: uy.dim,
+        }),
+        _ => Err(CalcError::InvalidOperation(format!(
+            "`{op}` requires scalars or dimensionally compatible quantities"
+        ))),
+    }
+}
+
+fn eval_clamp(x: Value, lo: Value, hi: Value) -> Result<Value, CalcError> {
+    match (x, lo, hi) {
+        (Value::Scalar(xv), Value::Scalar(lv), Value::Scalar(hv)) => {
+            if lv.cmp_numeric(&hv) == Ordering::Greater {
+                return Err(CalcError::InvalidOperation(
+                    "`clamp` requires lo <= hi".into(),
+                ));
+            }
+            let out = if xv.cmp_numeric(&lv) == Ordering::Less {
+                lv
+            } else if xv.cmp_numeric(&hv) == Ordering::Greater {
+                hv
+            } else {
+                xv
+            };
+            Ok(Value::Scalar(out))
+        }
+        (Value::Quantity(xv, ux), Value::Quantity(lv, ul), Value::Quantity(hv, uh)) => {
+            if ux.dim != ul.dim {
+                return Err(CalcError::DimensionMismatch {
+                    op: "clamp",
+                    lhs: ux.dim,
+                    rhs: ul.dim,
+                });
+            }
+            if ux.dim != uh.dim {
+                return Err(CalcError::DimensionMismatch {
+                    op: "clamp",
+                    lhs: ux.dim,
+                    rhs: uh.dim,
+                });
+            }
+            let lv_c = ul.convert_value(&lv, &ux)?;
+            let hv_c = uh.convert_value(&hv, &ux)?;
+            if lv_c.cmp_numeric(&hv_c) == Ordering::Greater {
+                return Err(CalcError::InvalidOperation(
+                    "`clamp` requires lo <= hi".into(),
+                ));
+            }
+            let out = if xv.cmp_numeric(&lv_c) == Ordering::Less {
+                lv_c
+            } else if xv.cmp_numeric(&hv_c) == Ordering::Greater {
+                hv_c
+            } else {
+                xv
+            };
+            Ok(Value::Quantity(out, ux))
+        }
+        _ => Err(CalcError::InvalidOperation(
+            "`clamp` requires three scalars or three dimensionally compatible quantities".into(),
+        )),
+    }
+}
+
+fn eval_rand() -> Number {
+    // 53-bit uniform sample in [0, 1) using OS-seeded RandomState (no external crate).
+    let bits = RandomState::new().hash_one(0u64) >> 11;
+    Number::from_ratio(bits as i64, 1u64 << 53)
+}
+
+fn eval_is_prime(v: Value) -> Result<Value, CalcError> {
+    let n = match v {
+        Value::Scalar(num) if num.is_integer() => {
+            if num.is_negative() {
+                return Ok(Value::Scalar(Number::zero()));
+            }
+            num.to_u64_exact().ok_or(CalcError::Overflow)?
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(
+                "`isprime` requires an integer scalar".into(),
+            ));
+        }
+    };
+    let ans = if is_prime_u64(n) {
+        Number::one()
+    } else {
+        Number::zero()
+    };
+    Ok(Value::Scalar(ans))
+}
+
+fn eval_factor(v: Value) -> Result<Vec<u64>, CalcError> {
+    let n = match v {
+        Value::Scalar(num) if num.is_integer() && num.is_positive() => {
+            num.to_u64_exact().ok_or(CalcError::Overflow)?
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(
+                "`factor` requires an integer >= 2".into(),
+            ));
+        }
+    };
+    if n < 2 {
+        return Err(CalcError::MathDomainError(
+            "`factor` requires an integer >= 2".into(),
+        ));
+    }
+    let mut factors = Vec::new();
+    factor_u64(n, &mut factors);
+    factors.sort_unstable();
+    Ok(factors)
+}
+
+fn mod_mul(a: u64, b: u64, m: u64) -> u64 {
+    ((u128::from(a) * u128::from(b)) % u128::from(m)) as u64
+}
+
+fn mod_pow(mut base: u64, mut exp: u64, m: u64) -> u64 {
+    let mut res = 1u64;
+    base %= m;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            res = mod_mul(res, base, m);
+        }
+        base = mod_mul(base, base, m);
+        exp >>= 1;
+    }
+    res
+}
+
+/// Deterministic Miller-Rabin primality test exact for all `u64`.
+fn is_prime_u64(n: u64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    for &p in &[2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        if n == p {
+            return true;
+        }
+        if n.is_multiple_of(p) {
+            return false;
+        }
+    }
+    let d = (n - 1) >> (n - 1).trailing_zeros();
+    let s = (n - 1).trailing_zeros();
+    for &a in &[2u64, 325, 9375, 28178, 450775, 9780504, 1795265022] {
+        if a.is_multiple_of(n) {
+            continue;
+        }
+        let mut x = mod_pow(a, d, n);
+        if x == 1 || x == n - 1 {
+            continue;
+        }
+        let mut composite = true;
+        for _ in 1..s {
+            x = mod_mul(x, x, n);
+            if x == n - 1 {
+                composite = false;
+                break;
+            }
+        }
+        if composite {
+            return false;
+        }
+    }
+    true
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a
+}
+
+fn pollard_rho(n: u64) -> u64 {
+    if n.is_multiple_of(2) {
+        return 2;
+    }
+    for c in 1u64.. {
+        let f = |x: u64| (mod_mul(x, x, n) + c) % n;
+        let mut x = 2u64;
+        let mut y = 2u64;
+        let mut d = 1u64;
+        while d == 1 {
+            x = f(x);
+            y = f(f(y));
+            d = gcd_u64(x.abs_diff(y), n);
+        }
+        if d != n {
+            return d;
+        }
+    }
+    n
+}
+
+fn factor_u64(mut n: u64, out: &mut Vec<u64>) {
+    for &p in &[2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        while n.is_multiple_of(p) {
+            out.push(p);
+            n /= p;
+        }
+    }
+    if n == 1 {
+        return;
+    }
+    if is_prime_u64(n) {
+        out.push(n);
+        return;
+    }
+    let d = pollard_rho(n);
+    factor_u64(d, out);
+    factor_u64(n / d, out);
+}
+
+fn eval_to_hms(v: Value) -> Result<Value, CalcError> {
+    let val = match v {
+        Value::Scalar(n) => n,
+        Value::Quantity(n, u) => {
+            if u.dim == Dimension::TIME {
+                let hr = registry::lookup("hr").unwrap();
+                u.convert_value(&n, &hr)?
+            } else if u.dim == Dimension::ANGLE {
+                let deg = registry::lookup("deg").unwrap();
+                u.convert_value(&n, &deg)?
+            } else {
+                return Err(CalcError::InvalidOperation(
+                    "`->hms` expects a scalar, time quantity, or angle quantity".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(CalcError::InvalidOperation(
+                "`->hms` expects a scalar, time quantity, or angle quantity".into(),
+            ));
+        }
+    };
+
+    let neg = val.is_negative();
+    let mag = val.abs();
+    let hours = mag.floor()?;
+    let rem_min = mag
+        .checked_sub(&hours)?
+        .checked_mul(&Number::from_i64(60))?;
+    let mins = rem_min.floor()?;
+    let secs = rem_min
+        .checked_sub(&mins)?
+        .checked_mul(&Number::from_i64(60))?;
+
+    // Pack as H + M/100 + S/10000 (classic HP H.MMSSss format).
+    let packed = hours
+        .checked_add(&mins.checked_div(&Number::from_i64(100))?)?
+        .checked_add(&secs.checked_div(&Number::from_i64(10_000))?)?;
+    Ok(Value::Scalar(if neg { packed.neg() } else { packed }))
+}
+
+fn eval_from_hms(v: Value) -> Result<Value, CalcError> {
+    let val = match v {
+        Value::Scalar(n) => n,
+        _ => {
+            return Err(CalcError::InvalidOperation(
+                "`hms->` expects a packed H.MMSS scalar".into(),
+            ));
+        }
+    };
+    let neg = val.is_negative();
+    let mag = val.abs();
+    let hours = mag.floor()?;
+    let frac = mag.checked_sub(&hours)?;
+    let mm_ss = frac.checked_mul(&Number::from_i64(100))?;
+    let mins = mm_ss.floor()?;
+    let secs = mm_ss
+        .checked_sub(&mins)?
+        .checked_mul(&Number::from_i64(100))?;
+
+    let dec = hours
+        .checked_add(&mins.checked_div(&Number::from_i64(60))?)?
+        .checked_add(&secs.checked_div(&Number::from_i64(3600))?)?;
+    Ok(Value::Scalar(if neg { dec.neg() } else { dec }))
 }

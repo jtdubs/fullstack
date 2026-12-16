@@ -42,6 +42,7 @@ impl Dimension {
     pub const INDUCTANCE: Self = Self([2, 1, -2, -2, 0, 0, 0, 0, 0]);
     pub const MAGNETIC_FLUX: Self = Self([2, 1, -2, -1, 0, 0, 0, 0, 0]);
     pub const MAGNETIC_FLUX_DENSITY: Self = Self([0, 1, -2, -1, 0, 0, 0, 0, 0]);
+    pub const ILLUMINANCE: Self = Self([-2, 0, 0, 0, 0, 0, 1, 0, 0]);
 
     pub fn is_zero(self) -> bool {
         self.0 == [0; 9]
@@ -390,6 +391,40 @@ impl UnitExpr {
         // Otherwise convert to SI base units first using full precision.
         let sqrt_scale = self.scale.sqrt()?;
         Ok((sqrt_scale, Self::from_si_base(new_dim)))
+    }
+
+    pub fn cbrt(&self) -> Result<(Number, Self), CalcError> {
+        let new_dim = self.dim.div_exact(3).ok_or_else(|| {
+            CalcError::InvalidOperation(format!(
+                "cannot take cube root of unit whose dimension exponents are not multiples of 3 ({})",
+                self
+            ))
+        })?;
+        if self.terms.iter().all(|t| t.exp % 3 == 0) {
+            let terms: Vec<UnitTerm> = self
+                .terms
+                .iter()
+                .map(|t| UnitTerm {
+                    symbol: t.symbol.clone(),
+                    exp: t.exp / 3,
+                    base_dim: t.base_dim,
+                    base_scale: t.base_scale.clone(),
+                })
+                .collect();
+            let new_scale = compute_terms_scale(&terms)?;
+            return Ok((
+                Number::one(),
+                Self {
+                    dim: new_dim,
+                    scale: new_scale,
+                    temp_scale: None,
+                    terms,
+                },
+            ));
+        }
+
+        let cbrt_scale = self.scale.cbrt()?;
+        Ok((cbrt_scale, Self::from_si_base(new_dim)))
     }
 
     /// Canonicalize a quantity `(value, self)` into a named SI derived unit (with an appropriate

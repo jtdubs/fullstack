@@ -45,19 +45,24 @@ Dimensions are represented as a fixed 9-element array of `i8` exponents:
 
 ## Commands
 
-- **Arithmetic & Math**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `neg`, `inv`, `sqrt`, `abs`, `sin`,
-  `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `sinh`, `cosh`, `tanh`, `!`/`fact`,
-  `gcd`, `lcm`, `ln`, `log10`, `log2`, `exp`, `floor`, `ceil`, `round`
+- **Arithmetic & Math**: `+`, `-`, `*`, `/`, `^`, `%` (modulo), `pct`, `pctchg`/`%chg`,
+  `pcttot`/`%tot`, `neg`, `inv`, `sqrt`, `cbrt`, `abs`, `sign`/`sgn`, `sin`, `cos`, `tan`, `asin`,
+  `acos`, `atan`, `atan2`, `hypot`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `!`/`fact`,
+  `comb`/`ncr`, `perm`/`npr`, `gcd`, `lcm`, `isprime`, `factor`, `ln`, `log10`, `log2`,
+  `logn`/`logb`, `exp`, `floor`, `ceil`, `round`, `trunc`, `fract`, `min2`, `max2`, `clamp`,
+  `rand`, `->hms`/`->dms`, `hms->`/`dms->`
 - **Bitwise & Programmer**: `&`/`and`, `|`/`or`, `xor`, `~`/`not`, `<<`/`shl`, `>>`/`shr`,
   `u8`/`u16`/`u32`/`u64`, `i8`/`i16`/`i32`/`i64`, `popcnt`, `ctz`, `bitlen`,
   `bswap16`/`bswap32`/`bswap64`, `mask`, `pow2`
-- **Stack & Stats**: `dup`, `drop`, `swap`, `over`, `rot`, `depth`, `pick`, `lastx`/`lx`,
-  `eval`/`exec`, `sum`, `mean`/`avg`, `smin`/`minimum`, `smax`/`maximum`/`max`, `median`/`med`,
-  `prod`, `stdev`/`sdev`, `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter
-  = `dup`)
+- **Stack & Stats**: `dup`, `drop`, `swap`, `over`, `rot`, `roll`, `rolld`, `nip`, `tuck`, `2dup`,
+  `2drop`, `dropn`, `reverse`, `depth`, `pick`, `lastx`/`lx`, `eval`/`exec`, `sum`, `mean`/`avg`,
+  `smin`/`minimum`, `smax`/`maximum`/`max`, `median`/`med`, `prod`, `stdev`/`sdev`,
+  `pstdev`/`pdev`, `var`, `pvar`, `clear`, `undo`, `redo` (plus empty Enter = `dup`)
 - **Formatting & Modes**: `norm`, `N fix`, `sci`, `eng`, `rat`, `mrat`, `D frac`, `D mixed`, `sep`
   (thousands separators toggle), `hex`, `bin`, `oct`, `dec`, `degmode`, `radmode`, `gradmode`
 - **Variables & Macros**: `'name` (push `Ident`), `[...]` (push `Block`), `store`/`sto`,
   `load`/`ld`, `vars`, `del` (bare name pushes values or auto-executes stored/config blocks)
 - **Units**: `to`, `scalar`, `simplify`, `si`
-- **Constants**: `pi`, `e`, `c`, `g0`, `Na`, `k_B`
+- **Constants**: `pi`, `tau`, `phi`, `e`, `c`, `g0`, `Na`, `k_B`, `h_P`/`hplanck`, `hbar`, `q_e`,
+  `G`, `R`, `eps0`, `mu0`, `Z0`, `k_e`, `faraday`/`F_A`, `sigma_sb`, `alpha`, `m_e`, `m_p`, `m_n`,
+  `amu`, `a0`, `atm0`

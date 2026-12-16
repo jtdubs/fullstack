@@ -155,6 +155,53 @@ fn is_plain_number(s: &str) -> bool {
     false
 }
 
+/// Clean up clipboard text for RPN entry:
+/// - collapses newlines/tabs into single spaces so multi-line number lists push cleanly
+/// - strips commas used as thousands separators inside numeric tokens (e.g. `1,234,567.89`)
+pub fn sanitize_pasted_text(raw: &str) -> String {
+    let mut tokens = Vec::new();
+    for word in raw.split_whitespace() {
+        tokens.push(strip_thousands_commas(word));
+    }
+    tokens.join(" ")
+}
+
+fn strip_thousands_commas(word: &str) -> String {
+    if !word.contains(',') {
+        return word.to_string();
+    }
+    let (sign, rest) = if let Some(r) = word.strip_prefix('-') {
+        ("-", r)
+    } else if let Some(r) = word.strip_prefix('+') {
+        ("+", r)
+    } else {
+        ("", word)
+    };
+    let (int_part, tail) = match rest.find(|c: char| !c.is_ascii_digit() && c != ',') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let groups: Vec<&str> = int_part.split(',').collect();
+    let valid_grouping = groups.len() >= 2
+        && !groups[0].is_empty()
+        && groups[0].len() <= 3
+        && groups[0].bytes().all(|b| b.is_ascii_digit())
+        && groups[1..]
+            .iter()
+            .all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()));
+    if valid_grouping {
+        let mut out = String::with_capacity(word.len());
+        out.push_str(sign);
+        for g in groups {
+            out.push_str(g);
+        }
+        out.push_str(tail);
+        out
+    } else {
+        word.to_string()
+    }
+}
+
 /// Returns the operator string to execute immediately for a space-gated instant key press,
 /// or `None` if the key should be inserted as normal text.
 pub fn instant_op_for_key(current_text: &str, key: Key) -> Option<&'static str> {
@@ -263,5 +310,19 @@ mod tests {
         assert_eq!(instant_op_for_key("mile", Key::plus), Some("+"));
         assert_eq!(instant_op_for_key("acre", Key::minus), Some("-"));
         assert_eq!(instant_op_for_key("byte", Key::KP_Add), Some("+"));
+    }
+
+    #[test]
+    fn sanitize_pasted_text_strips_thousands_and_collapses_lines() {
+        assert_eq!(sanitize_pasted_text("1,234,567.89"), "1234567.89");
+        assert_eq!(sanitize_pasted_text("-12,345"), "-12345");
+        assert_eq!(sanitize_pasted_text("1,000km"), "1000km");
+        assert_eq!(sanitize_pasted_text("10\n20\r\n30\t40"), "10 20 30 40");
+        assert_eq!(
+            sanitize_pasted_text("  1,200\n  3,400.50\n  sum  "),
+            "1200 3400.50 sum"
+        );
+        // Malformed comma grouping is left alone.
+        assert_eq!(sanitize_pasted_text("12,34"), "12,34");
     }
 }

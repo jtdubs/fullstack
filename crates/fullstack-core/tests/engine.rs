@@ -1315,3 +1315,218 @@ fn exact_rational_and_mixed_display_modes() {
     calc.eval_line("clear 1 1000001 /").unwrap();
     assert!(!calc.format_value(calc.top().unwrap()).0.contains('/'));
 }
+
+fn assert_close(actual: &str, expected: f64, tol: f64) {
+    let val: f64 = actual
+        .parse()
+        .unwrap_or_else(|e| panic!("expected float, got `{actual}`: {e}"));
+    assert!(
+        (val - expected).abs() <= tol,
+        "expected {expected} ± {tol}, got {val} (raw `{actual}`)"
+    );
+}
+
+#[test]
+fn phase5_percentages() {
+    let mut calc = Calculator::new();
+    calc.eval_line("200 15 pct").unwrap();
+    assert_eq!(calc.stack().len(), 2);
+    assert_eq!(calc.stack()[0].to_string(), "200");
+    assert_eq!(calc.stack()[1].to_string(), "30");
+    calc.eval_line("+").unwrap();
+    assert_eq!(calc.top().unwrap().to_string(), "230");
+
+    assert_eq!(eval_top(&["200 15 pct -"]), "170");
+    assert_eq!(eval_top(&["100m 15 pct +"]), "115 m");
+    assert_eq!(eval_top(&["80 100 pctchg"]), "25");
+    assert_eq!(eval_top(&["100 80 %chg"]), "-20");
+    assert_eq!(eval_top(&["1m 150cm pctchg"]), "50");
+    assert_eq!(eval_top(&["200 50 pcttot"]), "25");
+    assert_eq!(eval_top(&["2km 500m %tot"]), "25");
+
+    let mut err_calc = Calculator::new();
+    assert!(matches!(
+        err_calc.eval_line("0 10 pctchg"),
+        Err(CalcError::DivisionByZero)
+    ));
+    assert!(matches!(
+        err_calc.eval_line("0 10 pcttot"),
+        Err(CalcError::DivisionByZero)
+    ));
+}
+
+#[test]
+fn phase5_expanded_math_and_number_theory() {
+    // Inverse hyperbolic round-trips and domain checks.
+    assert_close(&eval_top(&["1.5 sinh asinh"]), 1.5, 1e-12);
+    assert_close(&eval_top(&["2.5 cosh acosh"]), 2.5, 1e-12);
+    assert_close(&eval_top(&["0.4 tanh atanh"]), 0.4, 1e-12);
+
+    let mut calc = Calculator::new();
+    assert!(matches!(
+        calc.eval_line("0.5 acosh"),
+        Err(CalcError::MathDomainError(_))
+    ));
+    assert!(matches!(
+        calc.eval_line("1 atanh"),
+        Err(CalcError::MathDomainError(_))
+    ));
+
+    // Cube root: scalars (including negative exact) and cubic units.
+    assert_eq!(eval_top(&["27 cbrt"]), "3");
+    assert_eq!(eval_top(&["-8 cbrt"]), "-2");
+    assert_eq!(eval_top(&["8 27 / cbrt"]), "0.666666666666666666666667");
+    assert_eq!(eval_top(&["8m3 cbrt"]), "2 m");
+    assert_eq!(eval_top(&["27L cbrt"]), "0.3 m");
+    assert_eq!(eval_top(&["m3 cbrt"]), "m");
+
+    // Arbitrary-base log.
+    assert_close(&eval_top(&["81 3 logn"]), 4.0, 1e-12);
+    assert_close(&eval_top(&["1024 2 logb"]), 10.0, 1e-12);
+
+    // Combinatorics.
+    assert_eq!(eval_top(&["52 5 comb"]), "2598960");
+    assert_eq!(eval_top(&["10 3 ncr"]), "120");
+    assert_eq!(eval_top(&["10 3 perm"]), "720");
+    assert_eq!(eval_top(&["5 0 npr"]), "1");
+
+    // Binary min2/max2, clamp, sign, trunc, fract.
+    assert_eq!(eval_top(&["3 7 min2"]), "3");
+    assert_eq!(eval_top(&["3 7 max2"]), "7");
+    assert_eq!(eval_top(&["1m 50cm min2"]), "0.5 m");
+    assert_eq!(eval_top(&["15 0 10 clamp"]), "10");
+    assert_eq!(eval_top(&["-5 0 10 clamp"]), "0");
+    assert_eq!(eval_top(&["250cm 1m 2m clamp"]), "200 cm");
+    assert_eq!(eval_top(&["-42 sign"]), "-1");
+    assert_eq!(eval_top(&["0 sgn"]), "0");
+    assert_eq!(eval_top(&["5m sign"]), "1");
+    assert_eq!(eval_top(&["-3.75 trunc"]), "-3");
+    assert_eq!(eval_top(&["-3.75 fract"]), "-0.75");
+    assert_eq!(eval_top(&["3.25m trunc"]), "3 m");
+    assert_eq!(eval_top(&["3.25m fract"]), "0.25 m");
+
+    // Random in [0, 1).
+    let r: f64 = eval_top(&["rand"]).parse().unwrap();
+    assert!((0.0..1.0).contains(&r));
+
+    // Primality and factorization.
+    assert_eq!(eval_top(&["0 isprime"]), "0");
+    assert_eq!(eval_top(&["1 isprime"]), "0");
+    assert_eq!(eval_top(&["-7 isprime"]), "0");
+    assert_eq!(eval_top(&["2 isprime"]), "1");
+    assert_eq!(eval_top(&["999999937 isprime"]), "1");
+    assert_eq!(eval_top(&["1000000007 isprime"]), "1");
+    assert_eq!(eval_top(&["561 isprime"]), "0"); // Carmichael number
+
+    let mut fcalc = Calculator::new();
+    fcalc.eval_line("60 factor").unwrap();
+    let factors: Vec<String> = fcalc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(factors, vec!["2", "2", "3", "5"]);
+
+    fcalc.eval_line("clear 1000000007 factor").unwrap();
+    assert_eq!(fcalc.stack().len(), 1);
+    assert_eq!(fcalc.top().unwrap().to_string(), "1000000007");
+    assert!(matches!(
+        fcalc.eval_line("clear 1 factor"),
+        Err(CalcError::MathDomainError(_))
+    ));
+}
+
+#[test]
+fn phase5_constants_and_engineering_units() {
+    // Exact 2019 SI relationships.
+    assert_eq!(eval_top(&["Na k_B * R - scalar"]), "0");
+    assert_eq!(eval_top(&["Na q_e * faraday - scalar"]), "0");
+    assert_close(&eval_top(&["tau pi /"]), 2.0, 1e-12);
+    assert_close(&eval_top(&["phi dup * phi -"]), 1.0, 1e-12);
+    assert_close(
+        &eval_top(&["h_P hbar / scalar"]),
+        std::f64::consts::TAU,
+        1e-12,
+    );
+    assert_close(&eval_top(&["1 eps0 mu0 * / sqrt c / scalar"]), 1.0, 1e-9);
+    assert_eq!(eval_top(&["atm0 atm to"]), "1 atm");
+
+    // Engineering and Imperial units.
+    assert_eq!(eval_top(&["60 rpm * Hz to"]), "1 Hz");
+    assert_eq!(eval_top(&["3000rpm Hz to"]), "50 Hz");
+    assert_eq!(eval_top(&["10Nm J to"]), "10 J");
+    assert_eq!(eval_top(&["760Torr atm to"]), "1 atm");
+    assert_eq!(eval_top(&["1MeV eV to"]), "1000000 eV");
+    assert_eq!(eval_top(&["1GWh MWh to"]), "1000 MWh");
+    assert_eq!(eval_top(&["1gal_uk L to"]), "4.54609 L");
+    assert_eq!(eval_top(&["1ton_uk kg to"]), "1016.0469088 kg");
+    assert_eq!(eval_top(&["10lm 2m2 / lux to"]), "5 lux");
+    assert_eq!(eval_top(&["10angstrom nm to"]), "1 nm");
+}
+
+#[test]
+fn phase5_stack_ops_and_hms() {
+    let mut calc = Calculator::new();
+    calc.eval_line("10 20 30 3 roll").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["20", "30", "10"]);
+
+    calc.eval_line("3 rolld").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["10", "20", "30"]);
+
+    calc.eval_line("nip").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["10", "30"]);
+
+    calc.eval_line("tuck").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["30", "10", "30"]);
+
+    calc.eval_line("clear 1 2 2dup").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["1", "2", "1", "2"]);
+
+    calc.eval_line("2drop").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["1", "2"]);
+
+    calc.eval_line("3 4 5 reverse").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["5", "4", "3", "2", "1"]);
+
+    calc.eval_line("3 dropn").unwrap();
+    let s: Vec<String> = calc.stack().iter().map(ToString::to_string).collect();
+    assert_eq!(s, vec!["5", "4"]);
+
+    // `rev` remains the angle unit (revolutions/turns).
+    assert_eq!(eval_top(&["1rev deg to"]), "360 deg");
+
+    // HMS / DMS conversions.
+    assert_eq!(eval_top(&["1.5 ->hms"]), "1.3");
+    assert_eq!(eval_top(&["-1.5 ->hms"]), "-1.3");
+    assert_eq!(eval_top(&["90min ->hms"]), "1.3");
+    assert_eq!(eval_top(&["1.3015 hms-> ->hms"]), "1.3015");
+    assert_eq!(eval_top(&["1.3 hms->"]), "1.5");
+    assert_eq!(eval_top(&["-1.3 hms->"]), "-1.5");
+}
+
+#[test]
+fn phase5_multibase_summary() {
+    use fullstack_core::{Number, NumberBase, format_multibase_summary};
+
+    let n = Number::from_i64(255);
+    assert_eq!(format_multibase_summary(&n, NumberBase::Dec), None);
+    assert_eq!(
+        format_multibase_summary(&n, NumberBase::Hex).as_deref(),
+        Some("DEC 255  ·  OCT 0o377  ·  BIN 0b1111_1111  ·  8b")
+    );
+    assert_eq!(
+        format_multibase_summary(&n, NumberBase::Bin).as_deref(),
+        Some("DEC 255  ·  HEX 0xff  ·  OCT 0o377  ·  8b")
+    );
+    // Non-integers return None.
+    let frac = Number::from_ratio(3, 2);
+    assert_eq!(format_multibase_summary(&frac, NumberBase::Hex), None);
+    // Large >32-bit integers omit BIN to stay compact.
+    let big = Number::from_u64(1u64 << 40);
+    let summary = format_multibase_summary(&big, NumberBase::Hex).unwrap();
+    assert!(!summary.contains("BIN"));
+    assert!(summary.contains("41b"));
+}

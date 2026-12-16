@@ -11,16 +11,18 @@ use std::fs;
 use std::rc::Rc;
 
 use config::Config;
-use fullstack_core::{CalcError, Calculator, parse_help_command};
+use fullstack_core::{CalcError, Calculator, Value, format_multibase_summary, parse_help_command};
 use gtk4::gdk::{self, Key, ModifierType};
+use gtk4::gio;
 use gtk4::glib;
+use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, CssProvider, Entry, EventControllerKey,
     Label, Orientation, Overlay, PolicyType, PropagationPhase, ScrolledWindow, Settings,
 };
 use help_overlay::HelpOverlay;
-use input::{TabCompletion, apply_tab_completion, instant_op_for_key};
+use input::{TabCompletion, apply_tab_completion, instant_op_for_key, sanitize_pasted_text};
 use mode_bar::{ModeAction, ModeBar, format_value_inline};
 use session::PersistedSession;
 use stack_view::{copy_to_clipboard, refresh_stack, schedule_scroll_to_bottom};
@@ -138,6 +140,7 @@ struct UiHandles {
     scrolled: ScrolledWindow,
     watermark: Label,
     error_label: Label,
+    base_label: Label,
     mode_bar: ModeBar,
     pinned_to_bottom: Rc<Cell<bool>>,
     adjusting: Rc<Cell<bool>>,
@@ -157,6 +160,18 @@ impl UiHandles {
             &self.scroll_pending,
         );
         self.mode_bar.refresh(calc);
+        let summary = match calc.top() {
+            Some(Value::Scalar(n)) => {
+                format_multibase_summary(n, calc.format_options().number_base)
+            }
+            _ => None,
+        };
+        if let Some(text) = summary {
+            self.base_label.set_text(&text);
+            self.base_label.set_visible(true);
+        } else {
+            self.base_label.set_visible(false);
+        }
     }
 
     fn show_error(&self, msg: &str) {
@@ -344,6 +359,16 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     error_label.set_wrap(true);
     error_label.set_visible(false);
 
+    // Unobtrusive multi-base programmer readout (only visible in HEX/BIN/OCT mode).
+    let base_label = Label::new(None);
+    base_label.add_css_class("base-bar");
+    base_label.set_halign(Align::Fill);
+    base_label.set_xalign(1.0);
+    base_label.set_ellipsize(EllipsizeMode::End);
+    base_label.set_selectable(true);
+    base_label.set_can_focus(false);
+    base_label.set_visible(false);
+
     // Single-line command input.
     let entry = Entry::builder().hexpand(true).build();
     entry.add_css_class("command-entry");
@@ -375,6 +400,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
     root.append(mode_bar.widget());
     root.append(&stack_overlay);
     root.append(&error_label);
+    root.append(&base_label);
     root.append(&input_box);
 
     let overlay = Overlay::new();
@@ -387,6 +413,7 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
         scrolled,
         watermark,
         error_label,
+        base_label,
         mode_bar,
         pinned_to_bottom,
         adjusting,
@@ -689,6 +716,14 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
                     }
                     glib::Propagation::Stop
                 }
+                Key::v | Key::V if ctrl && !alt => {
+                    paste_sanitized_into_entry(&entry_ref);
+                    glib::Propagation::Stop
+                }
+                Key::Insert if shift && !ctrl && !alt => {
+                    paste_sanitized_into_entry(&entry_ref);
+                    glib::Propagation::Stop
+                }
                 _ => glib::Propagation::Proceed,
             }
         });
@@ -703,6 +738,29 @@ fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
 
     window.present();
     entry.grab_focus();
+}
+
+fn paste_sanitized_into_entry(entry: &Entry) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    let entry = entry.clone();
+    display
+        .clipboard()
+        .read_text_async(gio::Cancellable::NONE, move |res| {
+            if let Ok(Some(text)) = res {
+                let cleaned = sanitize_pasted_text(text.as_str());
+                if cleaned.is_empty() {
+                    return;
+                }
+                if let Some((start, end)) = entry.selection_bounds() {
+                    entry.delete_text(start, end);
+                }
+                let mut pos = entry.position();
+                entry.insert_text(&cleaned, &mut pos);
+                entry.set_position(pos);
+            }
+        });
 }
 
 fn handle_stack_action(

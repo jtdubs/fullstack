@@ -205,6 +205,19 @@ impl Number {
         Self::Approx(bf)
     }
 
+    pub fn tau() -> Self {
+        Self::pi().checked_mul(&Self::two()).expect("valid tau")
+    }
+
+    pub fn phi() -> Self {
+        let sqrt5 = Self::from_i64(5).sqrt().expect("valid sqrt(5)");
+        Self::one()
+            .checked_add(&sqrt5)
+            .expect("valid 1+sqrt(5)")
+            .checked_div(&Self::two())
+            .expect("valid phi")
+    }
+
     pub fn e() -> Self {
         let bf = with_consts(|cc| cc.e(APPROX_PREC, RM));
         Self::Approx(bf)
@@ -571,6 +584,48 @@ impl Number {
         }
     }
 
+    pub fn trunc(&self) -> Result<Self, CalcError> {
+        if self.is_negative() {
+            self.ceil()
+        } else {
+            self.floor()
+        }
+    }
+
+    pub fn fract(&self) -> Result<Self, CalcError> {
+        let t = self.trunc()?;
+        self.checked_sub(&t)
+    }
+
+    pub fn signum(&self) -> Self {
+        if self.is_zero() {
+            Self::zero()
+        } else if self.is_negative() {
+            Self::from_i64(-1)
+        } else {
+            Self::one()
+        }
+    }
+
+    pub fn cbrt(&self) -> Result<Self, CalcError> {
+        if self.is_zero() {
+            return Ok(Self::zero());
+        }
+        let neg = self.is_negative();
+        let mag = self.abs();
+        if let Self::Exact(r) = &mag {
+            let num = r.numerator().unsigned_abs();
+            let den = r.denominator().clone();
+            if let (Some(rn), Some(rd)) = (exact_cube_root_ubig(&num), exact_cube_root_ubig(&den)) {
+                let signed_num = if neg { -IBig::from(rn) } else { IBig::from(rn) };
+                return Self::from_rbig(RBig::from_parts(signed_num, rd));
+            }
+        }
+        let bf = mag.to_approx()?;
+        let root = Self::from_bigfloat(bf.cbrt(APPROX_PREC, RM))?;
+        Ok(if neg { root.neg() } else { root })
+    }
+
     pub fn sin(&self) -> Result<Self, CalcError> {
         let bf = self.to_approx()?;
         let res = with_consts(|cc| bf.sin(APPROX_PREC, RM, cc));
@@ -667,6 +722,49 @@ impl Number {
         let bf = self.to_approx()?;
         let res = with_consts(|cc| bf.tanh(APPROX_PREC, RM, cc));
         Self::from_bigfloat(res)
+    }
+
+    pub fn asinh(&self) -> Result<Self, CalcError> {
+        let bf = self.to_approx()?;
+        let res = with_consts(|cc| bf.asinh(APPROX_PREC, RM, cc));
+        Self::from_bigfloat(res)
+    }
+
+    pub fn acosh(&self) -> Result<Self, CalcError> {
+        let one = Self::one();
+        if self.cmp_numeric(&one) == Ordering::Less {
+            return Err(CalcError::MathDomainError("acosh requires x >= 1".into()));
+        }
+        let bf = self.to_approx()?;
+        let res = with_consts(|cc| bf.acosh(APPROX_PREC, RM, cc));
+        Self::from_bigfloat(res)
+    }
+
+    pub fn atanh(&self) -> Result<Self, CalcError> {
+        let one = Self::one();
+        let neg_one = Self::from_i64(-1);
+        if self.cmp_numeric(&neg_one) != Ordering::Greater
+            || self.cmp_numeric(&one) != Ordering::Less
+        {
+            return Err(CalcError::MathDomainError("atanh domain is (-1, 1)".into()));
+        }
+        let bf = self.to_approx()?;
+        let res = with_consts(|cc| bf.atanh(APPROX_PREC, RM, cc));
+        Self::from_bigfloat(res)
+    }
+
+    pub fn log_base(&self, base: &Self) -> Result<Self, CalcError> {
+        if !self.is_positive() {
+            return Err(CalcError::MathDomainError("logn requires x > 0".into()));
+        }
+        if !base.is_positive() || base.is_one() {
+            return Err(CalcError::MathDomainError(
+                "logn requires base > 0 and base != 1".into(),
+            ));
+        }
+        let ln_x = self.ln()?;
+        let ln_b = base.ln()?;
+        ln_x.checked_div(&ln_b)
     }
 
     pub fn ln(&self) -> Result<Self, CalcError> {
@@ -986,4 +1084,28 @@ fn bigfloat_to_i128(bf: &BigFloat) -> Option<i128> {
 fn bigfloat_to_u128(bf: &BigFloat) -> Option<u128> {
     let ib = bigfloat_to_ibig(bf)?;
     u128::try_from(&ib).ok()
+}
+
+fn exact_cube_root_ubig(n: &UBig) -> Option<UBig> {
+    if n.is_zero() || n.is_one() {
+        return Some(n.clone());
+    }
+    let bits = n.bit_len();
+    let mut lo = UBig::ONE;
+    let mut hi = UBig::ONE << (bits.div_ceil(3) + 1);
+    while lo <= hi {
+        let mid = (&lo + &hi) >> 1;
+        let cube = &mid * &mid * &mid;
+        match cube.cmp(n) {
+            Ordering::Equal => return Some(mid),
+            Ordering::Less => lo = mid + UBig::ONE,
+            Ordering::Greater => {
+                if mid.is_zero() {
+                    break;
+                }
+                hi = mid - UBig::ONE;
+            }
+        }
+    }
+    None
 }
