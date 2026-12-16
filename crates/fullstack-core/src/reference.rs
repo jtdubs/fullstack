@@ -697,6 +697,22 @@ pub const CATALOG: &[ReferenceEntry] = &[
     entry(
         ReferenceKind::Command,
         "Modes",
+        "rat",
+        "",
+        "",
+        "Exact improper rational fraction display (e.g. `1/3`, `340/9`)",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Modes",
+        "mrat",
+        "",
+        "",
+        "Exact mixed rational fraction display (e.g. `1/3`, `37 7/9`)",
+    ),
+    entry(
+        ReferenceKind::Command,
+        "Modes",
         "sep",
         "",
         "",

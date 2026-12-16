@@ -654,6 +654,12 @@ fn apply_command(ctx: &mut EvalCtx<'_>, cmd: Command) -> Result<(), CalcError> {
             let max_denom = pop_frac_denom(stack, "mixed")?;
             ctx.opts.number_format = NumberFormat::Mixed(max_denom);
         }
+        Command::Rat => {
+            ctx.opts.number_format = NumberFormat::Rational;
+        }
+        Command::Mrat => {
+            ctx.opts.number_format = NumberFormat::MixedRational;
+        }
         Command::Sep => {
             ctx.opts.thousands_sep = !ctx.opts.thousands_sep;
         }

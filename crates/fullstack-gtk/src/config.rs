@@ -562,8 +562,10 @@ fn parse_number_format(s: &str, param: Option<i32>) -> Result<NumberFormat, Stri
             }
             Ok(NumberFormat::Mixed(d as u32))
         }
+        "rat" | "rational" => Ok(NumberFormat::Rational),
+        "mrat" | "mixed-rational" | "mixed_rational" => Ok(NumberFormat::MixedRational),
         _ => Err(format!(
-            "invalid number format `{s}` (expected `norm`, `fix`, `sci`, `eng`, `frac`, or `mixed`)"
+            "invalid number format `{s}` (expected `norm`, `fix`, `sci`, `eng`, `frac`, `mixed`, `rat`, or `mrat`)"
         )),
     }
 }
@@ -730,6 +732,12 @@ mod tests {
 
         let cfg = Config::parse_kdl(r#"defaults { format "frac" 64 }"#).unwrap();
         assert_eq!(cfg.defaults.number_format, NumberFormat::Fraction(64));
+
+        let cfg = Config::parse_kdl(r#"defaults { format "rat" }"#).unwrap();
+        assert_eq!(cfg.defaults.number_format, NumberFormat::Rational);
+
+        let cfg = Config::parse_kdl(r#"defaults { format "mrat" }"#).unwrap();
+        assert_eq!(cfg.defaults.number_format, NumberFormat::MixedRational);
 
         assert!(Config::parse_kdl(r#"defaults { format "frac" denom=1 }"#).is_err());
     }

@@ -1268,3 +1268,50 @@ proptest! {
         prop_assert_eq!(state, decoded);
     }
 }
+
+#[test]
+fn exact_rational_and_mixed_display_modes() {
+    let mut calc = Calculator::new();
+
+    // `rat` is zero-arg and does not pop the stack.
+    calc.eval_line("1 3 / rat").unwrap();
+    assert_eq!(calc.status_pills(), vec!["RAT"]);
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "1/3");
+
+    // Exact improper fraction with units (100 °F = 340/9 °C).
+    calc.eval_line("clear 100degF degC to").unwrap();
+    let (num, unit) = calc.format_value(calc.top().unwrap());
+    assert_eq!(num, "340/9");
+    assert_eq!(unit.as_deref(), Some("degC"));
+
+    // Switch to exact mixed rational (`mrat`).
+    calc.eval_line("mrat").unwrap();
+    assert_eq!(calc.status_pills(), vec!["MRAT"]);
+    let (num, unit) = calc.format_value(calc.top().unwrap());
+    assert_eq!(num, "37 7/9");
+    assert_eq!(unit.as_deref(), Some("degC"));
+
+    // Negative improper and mixed fractions.
+    calc.eval_line("clear -11 8 /").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "-1 3/8");
+    calc.eval_line("rat").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "-11/8");
+
+    // Integers and zero stay clean without `/1`.
+    calc.eval_line("clear 0").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "0");
+    calc.eval_line("clear 42").unwrap();
+    assert_eq!(calc.format_value(calc.top().unwrap()).0, "42");
+
+    // Irrationals (`Approx`) fall back cleanly to decimal notation.
+    calc.eval_line("clear 2 sqrt").unwrap();
+    assert!(
+        calc.format_value(calc.top().unwrap())
+            .0
+            .starts_with("1.414213562373095")
+    );
+
+    // Huge denominators (> 1,000,000) fall back to decimal for readability.
+    calc.eval_line("clear 1 1000001 /").unwrap();
+    assert!(!calc.format_value(calc.top().unwrap()).0.contains('/'));
+}

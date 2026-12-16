@@ -1,10 +1,14 @@
 use std::cmp::Ordering;
 
-use dashu_base::UnsignedAbs;
-use dashu_int::IBig;
+use dashu_base::{DivRem, Signed, UnsignedAbs};
+use dashu_int::{IBig, UBig};
 use serde::{Deserialize, Serialize};
 
 use crate::number::Number;
+
+/// Maximum denominator displayed as an exact fraction in `Rational` / `MixedRational` modes
+/// before falling back to decimal notation for readability.
+const MAX_EXACT_FRAC_DENOM: u64 = 1_000_000;
 
 /// Display notation mode for numeric values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -23,6 +27,10 @@ pub enum NumberFormat {
     Fraction(u32),
     /// Mixed fraction snapped to divisor grid `1/denom` (reduced by gcd, e.g. `1 3/8`).
     Mixed(u32),
+    /// Exact reduced improper rational fraction (e.g. `1/3`, `340/9`); irrationals show decimal.
+    Rational,
+    /// Exact reduced mixed rational fraction (e.g. `1/3`, `37 7/9`); irrationals show decimal.
+    MixedRational,
 }
 
 /// Display radix for integer scalar values.
@@ -67,6 +75,8 @@ impl FormatOptions {
             NumberFormat::Engineering => pills.push("ENG".to_string()),
             NumberFormat::Fraction(d) => pills.push(format!("FRAC {d}")),
             NumberFormat::Mixed(d) => pills.push(format!("MIXED {d}")),
+            NumberFormat::Rational => pills.push("RAT".to_string()),
+            NumberFormat::MixedRational => pills.push("MRAT".to_string()),
         }
         if self.thousands_sep {
             pills.push("SEP".to_string());
@@ -93,25 +103,7 @@ pub fn format_number_with(n: &Number, opts: FormatOptions) -> String {
     }
 
     match opts.number_format {
-        NumberFormat::Normal => {
-            if n.is_zero() {
-                return "0".to_string();
-            }
-            let (neg, sig, exp) = n.to_decimal_sci(DISPLAY_SIG_FIGS);
-            if sig == "0" {
-                return "0".to_string();
-            }
-            if !(-6..12).contains(&exp) {
-                format_sci_parts(neg, &sig, exp, false)
-            } else {
-                let s = format_plain_decimal(neg, &sig, exp);
-                if opts.thousands_sep {
-                    insert_thousands_sep(&s)
-                } else {
-                    s
-                }
-            }
-        }
+        NumberFormat::Normal => format_normal(n, opts.thousands_sep),
         NumberFormat::Fixed(dp) => format_fixed(n, dp, opts.thousands_sep),
         NumberFormat::Scientific => format_sci(n, false),
         NumberFormat::Engineering => format_sci(n, true),
@@ -119,6 +111,80 @@ pub fn format_number_with(n: &Number, opts: FormatOptions) -> String {
             format_fraction(n, max_denom, false, opts.thousands_sep)
         }
         NumberFormat::Mixed(max_denom) => format_fraction(n, max_denom, true, opts.thousands_sep),
+        NumberFormat::Rational => format_exact_rational(n, false, opts.thousands_sep),
+        NumberFormat::MixedRational => format_exact_rational(n, true, opts.thousands_sep),
+    }
+}
+
+fn format_normal(n: &Number, thousands_sep: bool) -> String {
+    if n.is_zero() {
+        return "0".to_string();
+    }
+    let (neg, sig, exp) = n.to_decimal_sci(DISPLAY_SIG_FIGS);
+    if sig == "0" {
+        return "0".to_string();
+    }
+    if !(-6..12).contains(&exp) {
+        format_sci_parts(neg, &sig, exp, false)
+    } else {
+        let s = format_plain_decimal(neg, &sig, exp);
+        if thousands_sep {
+            insert_thousands_sep(&s)
+        } else {
+            s
+        }
+    }
+}
+
+fn format_exact_rational(n: &Number, mixed: bool, thousands_sep: bool) -> String {
+    if n.is_zero() {
+        return "0".to_string();
+    }
+    let Some(r) = n.as_exact() else {
+        return format_normal(n, thousands_sep);
+    };
+    if should_auto_sci(n) {
+        return format_sci(n, false);
+    }
+
+    let den = r.denominator();
+    if den.is_one() {
+        let s = r.numerator().to_string();
+        return if thousands_sep {
+            insert_thousands_sep(&s)
+        } else {
+            s
+        };
+    }
+
+    if *den > UBig::from(MAX_EXACT_FRAC_DENOM) {
+        return format_normal(n, thousands_sep);
+    }
+
+    let neg = r.is_negative();
+    let sign = if neg { "-" } else { "" };
+    let num_mag = r.numerator().unsigned_abs();
+    let den_str = den.to_string();
+
+    if mixed {
+        let (whole, rem) = num_mag.div_rem(den);
+        if whole.is_zero() {
+            format!("{sign}{rem}/{den_str}")
+        } else {
+            let w = if thousands_sep {
+                insert_thousands_sep(&whole.to_string())
+            } else {
+                whole.to_string()
+            };
+            format!("{sign}{w} {rem}/{den_str}")
+        }
+    } else {
+        let n_str = if thousands_sep {
+            insert_thousands_sep(&num_mag.to_string())
+        } else {
+            num_mag.to_string()
+        };
+        format!("{sign}{n_str}/{den_str}")
     }
 }
 

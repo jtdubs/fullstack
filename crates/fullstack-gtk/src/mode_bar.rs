@@ -9,7 +9,7 @@ use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 use gtk4::{
     Align, ArrowType, Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, Separator,
-    Widget,
+    Stack, StackTransitionType, Widget,
 };
 
 /// User action triggered from the top mode bar or its popovers.
@@ -38,6 +38,7 @@ pub struct ModeBar {
     base_items: Vec<(NumberBase, Button)>,
     format_btn: MenuButton,
     format_items: Vec<(NumberFormat, Button)>,
+    fractions_sub_btn: Button,
     sep_btn: Button,
     angle_btn: MenuButton,
     angle_items: Vec<(AngleMode, Button)>,
@@ -89,8 +90,13 @@ impl ModeBar {
             .build();
         base_btn.add_css_class("mode-pill");
 
-        // --- Number Format pill + popover ---
+        // --- Number Format pill + popover (with in-place Fractions drill-down) ---
         let (format_popover, format_pending) = make_popover(&on_action);
+        let format_stack = Stack::new();
+        format_stack.set_vhomogeneous(false);
+        format_stack.set_hhomogeneous(false);
+        format_stack.set_transition_duration(120);
+
         let format_box = GtkBox::new(Orientation::Vertical, 2);
         let mut format_items = Vec::new();
         for (fmt, label, cmd) in [
@@ -112,6 +118,53 @@ impl ModeBar {
         }
 
         format_box.append(&Separator::new(Orientation::Horizontal));
+        let fractions_sub_btn = build_menu_item("Fractions", "▸");
+        {
+            let stack = format_stack.clone();
+            fractions_sub_btn.connect_clicked(move |_| {
+                stack.set_visible_child_full("fractions", StackTransitionType::SlideLeft);
+            });
+        }
+        format_box.append(&fractions_sub_btn);
+
+        format_box.append(&Separator::new(Orientation::Horizontal));
+        let sep_btn = build_menu_item("Thousands (,)", "sep");
+        {
+            let pending = Rc::clone(&format_pending);
+            let pop = format_popover.clone();
+            sep_btn.connect_clicked(move |_| {
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand("sep".to_string()));
+            });
+        }
+        format_box.append(&sep_btn);
+
+        // Fractions drill-down page (reuses the same Popover; no nested xdg_popup).
+        let fractions_box = GtkBox::new(Orientation::Vertical, 2);
+        let back_btn = build_menu_item("‹ Format", "");
+        {
+            let stack = format_stack.clone();
+            back_btn.connect_clicked(move |_| {
+                stack.set_visible_child_full("main", StackTransitionType::SlideRight);
+            });
+        }
+        fractions_box.append(&back_btn);
+        fractions_box.append(&Separator::new(Orientation::Horizontal));
+
+        for (fmt, label, cmd) in [
+            (NumberFormat::Rational, "Exact Fraction", "rat"),
+            (NumberFormat::MixedRational, "Exact Mixed", "mrat"),
+        ] {
+            let btn = build_menu_item(label, cmd);
+            let pending = Rc::clone(&format_pending);
+            let pop = format_popover.clone();
+            btn.connect_clicked(move |_| {
+                queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
+            });
+            fractions_box.append(&btn);
+            format_items.push((fmt, btn));
+        }
+
+        fractions_box.append(&Separator::new(Orientation::Horizontal));
         for (fmt, label, cmd) in [
             (NumberFormat::Fraction(16), "Fraction (/16)", "16 frac"),
             (NumberFormat::Fraction(24), "Fraction (/24)", "24 frac"),
@@ -125,21 +178,20 @@ impl ModeBar {
             btn.connect_clicked(move |_| {
                 queue_popover_action(&pop, &pending, ModeAction::EvalCommand(cmd.to_string()));
             });
-            format_box.append(&btn);
+            fractions_box.append(&btn);
             format_items.push((fmt, btn));
         }
 
-        format_box.append(&Separator::new(Orientation::Horizontal));
-        let sep_btn = build_menu_item("Thousands (,)", "sep");
+        format_stack.add_named(&format_box, Some("main"));
+        format_stack.add_named(&fractions_box, Some("fractions"));
+        format_stack.set_visible_child_name("main");
+        format_popover.set_child(Some(&format_stack));
         {
-            let pending = Rc::clone(&format_pending);
-            let pop = format_popover.clone();
-            sep_btn.connect_clicked(move |_| {
-                queue_popover_action(&pop, &pending, ModeAction::EvalCommand("sep".to_string()));
+            let stack = format_stack.clone();
+            format_popover.connect_closed(move |_| {
+                stack.set_visible_child_full("main", StackTransitionType::None);
             });
         }
-        format_box.append(&sep_btn);
-        format_popover.set_child(Some(&format_box));
 
         let format_btn = MenuButton::builder()
             .label("NORM")
@@ -303,6 +355,7 @@ impl ModeBar {
             base_items,
             format_btn,
             format_items,
+            fractions_sub_btn,
             sep_btn,
             angle_btn,
             angle_items,
@@ -347,6 +400,8 @@ impl ModeBar {
             NumberFormat::Engineering => "ENG".to_string(),
             NumberFormat::Fraction(d) => format!("FRAC {d}"),
             NumberFormat::Mixed(d) => format!("MIXED {d}"),
+            NumberFormat::Rational => "RAT".to_string(),
+            NumberFormat::MixedRational => "MRAT".to_string(),
         };
         let fmt_label = if opts.thousands_sep {
             format!("{base_fmt} ,")
@@ -357,6 +412,18 @@ impl ModeBar {
         for (fmt, btn) in &self.format_items {
             set_css_class(btn, "mode-menu-item-active", *fmt == opts.number_format);
         }
+        let is_frac_mode = matches!(
+            opts.number_format,
+            NumberFormat::Fraction(_)
+                | NumberFormat::Mixed(_)
+                | NumberFormat::Rational
+                | NumberFormat::MixedRational
+        );
+        set_css_class(
+            &self.fractions_sub_btn,
+            "mode-menu-item-active",
+            is_frac_mode,
+        );
         set_css_class(&self.sep_btn, "mode-menu-item-active", opts.thousands_sep);
 
         // Angle pill
