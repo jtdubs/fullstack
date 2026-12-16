@@ -44,7 +44,8 @@ just presubmit
 This runs:
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace`
+- `just license-check` (permissive SPDX allowlist via `deny.toml`)
+- `cargo test --workspace` (including automated `book_examples` verification)
 
 To run the GUI or CLI locally:
 
