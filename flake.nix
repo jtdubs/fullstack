@@ -101,12 +101,18 @@
         devShells.default = pkgs.mkShell {
           nativeBuildInputs = nativeBuildInputs ++ (with pkgs; [
             cargo
+            cargo-deb
+            cargo-deny
             clippy
             just
+            mdbook
+            python3
+            rust-analyzer
             rustc
             rustfmt
           ]);
           inherit buildInputs;
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
       });
 }

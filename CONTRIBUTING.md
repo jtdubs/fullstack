@@ -4,7 +4,7 @@ Thank you for your interest in contributing to `fullstack`!
 
 ## Prerequisites
 
-- **Rust** 1.100+ (edition 2024)
+- **Rust** 1.99+ (edition 2024)
 - **GTK4 development headers** (for `fullstack-gtk`):
   - Debian / Ubuntu: `sudo apt install libgtk-4-dev pkg-config`
   - Fedora: `sudo dnf install gtk4-devel pkgconf-pkg-config`

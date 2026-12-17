@@ -25,7 +25,7 @@ Packaging manifests live directly in the repository:
 
 ## From Source
 
-Building from source requires **Rust 1.100+** (edition 2024). If you want the GTK4 GUI, also install the GTK4 development headers:
+Building from source requires **Rust 1.99+** (edition 2024). If you want the GTK4 GUI, also install the GTK4 development headers:
 
 - **Debian / Ubuntu**: `sudo apt install libgtk-4-dev`
 - **Fedora**: `sudo dnf install gtk4-devel`

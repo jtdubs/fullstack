@@ -1,4 +1,5 @@
 /target
+.direnv/
 .worktrees/
 book/book/
 **/*.rs.bk

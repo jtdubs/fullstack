@@ -8,7 +8,7 @@
     <a href="https://jtdubs.github.io/fullstack/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-81A1C1.svg" alt="Docs" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT--0-blue.svg" alt="License: MIT-0" /></a>
     <a href="https://github.com/jtdubs/fullstack/releases"><img src="https://img.shields.io/github/v/release/jtdubs/fullstack" alt="Release" /></a>
-    <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.100%2B-orange.svg" alt="Rust 1.100+" /></a>
+    <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+" /></a>
   </p>
 
   <p>
@@ -37,7 +37,7 @@
 
 - **Debian / Ubuntu:** Download the latest `.deb` from [GitHub Releases](https://github.com/jtdubs/fullstack/releases) and run `sudo apt install ./fullstack_<version>-1_amd64.deb` (a standalone headless `fscalc` `.deb` is also published).
 - **Arch Linux / Nix / Fedora:** See [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD), [`flake.nix`](flake.nix), and [`packaging/fedora/fullstack.spec`](packaging/fedora/fullstack.spec).
-- **From Source:** Requires Rust 1.100+ and GTK4 headers (`libgtk-4-dev` / `gtk4-devel` / `gtk4`, not needed for `fscalc` alone); install with `just install`.
+- **From Source:** Requires Rust 1.99+ and GTK4 headers (`libgtk-4-dev` / `gtk4-devel` / `gtk4`, not needed for `fscalc` alone); install with `just install`.
 
 ### Try `fscalc`
 
