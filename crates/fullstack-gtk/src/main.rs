@@ -7,7 +7,7 @@ mod session;
 mod stack_view;
 
 use std::cell::{Cell, RefCell};
-use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
 use config::Config;
@@ -247,27 +247,47 @@ fn load_css_and_theme(cfg: &Config) {
     }
 
     // 3. Optional user CSS override ($XDG_CONFIG_HOME/fullstack/style.css).
+    // Use `load_from_path` (not `load_from_data`) so relative `@import` rules
+    // resolve against the user's config directory.
     if let Some(user_css_path) = config::user_css_path()
         && user_css_path.exists()
     {
-        match fs::read_to_string(&user_css_path) {
-            Ok(css) => {
-                let user_provider = CssProvider::new();
-                user_provider.load_from_data(&css);
-                gtk4::style_context_add_provider_for_display(
-                    &display,
-                    &user_provider,
-                    gtk4::STYLE_PROVIDER_PRIORITY_USER,
-                );
-            }
-            Err(err) => {
-                eprintln!(
-                    "fullstack: failed to read {}: {err}",
-                    user_css_path.display()
-                );
-            }
+        let (user_provider, warnings) = load_user_css_provider(&user_css_path);
+        for warning in warnings {
+            eprintln!("fullstack: {warning}");
         }
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &user_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER,
+        );
     }
+}
+
+fn load_user_css_provider(path: &Path) -> (CssProvider, Vec<String>) {
+    let provider = CssProvider::new();
+    let warnings = Rc::new(RefCell::new(Vec::new()));
+    let handler_id = {
+        let warnings = Rc::clone(&warnings);
+        let fallback_path = path.display().to_string();
+        provider.connect_parsing_error(move |_, section, err| {
+            let location = section.to_str();
+            let loc = if location.is_empty() {
+                fallback_path.as_str()
+            } else {
+                location.as_str()
+            };
+            warnings
+                .borrow_mut()
+                .push(format!("CSS error in {loc}: {err}"));
+        })
+    };
+    provider.load_from_path(path);
+    provider.disconnect(handler_id);
+    let warnings = Rc::try_unwrap(warnings)
+        .expect("parsing-error handler disconnected")
+        .into_inner();
+    (provider, warnings)
 }
 
 fn build_ui(app: &Application, cfg: &Config, startup_warning: Option<&str>) {
@@ -798,6 +818,8 @@ fn formatted_vars(calc: &Calculator) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use super::*;
 
     #[test]
@@ -828,5 +850,63 @@ mod tests {
         assert_eq!(st.history_down().as_deref(), Some("5 /"));
         assert_eq!(st.history_down().as_deref(), Some("in-progress")); // restores draft
         assert_eq!(st.history_down(), None);
+    }
+
+    #[test]
+    fn user_css_resolves_relative_imports_and_reports_errors() {
+        if let Err(err) = gtk4::init() {
+            eprintln!("skipping GTK CssProvider test (no display available): {err}");
+            return;
+        }
+
+        let dir = env::temp_dir().join(format!("fullstack-css-test-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let palette_path = dir.join("palette.css");
+        let style_path = dir.join("style.css");
+
+        fs::write(&palette_path, "@define-color night0 #2e3440;\n").expect("write palette.css");
+        fs::write(
+            &style_path,
+            "@import \"palette.css\";\nwindow { background-color: @night0; }\n",
+        )
+        .expect("write style.css");
+
+        let (provider, warnings) = load_user_css_provider(&style_path);
+        assert!(
+            warnings.is_empty(),
+            "expected no CSS warnings for valid relative @import, got: {warnings:?}"
+        );
+        let serialized = provider.to_str();
+        assert!(
+            serialized.contains("night0"),
+            "expected imported @define-color in serialized CSS, got:\n{serialized}"
+        );
+        assert!(
+            serialized.contains("background-color"),
+            "expected window rule in serialized CSS, got:\n{serialized}"
+        );
+
+        // Missing relative import should be reported clearly.
+        let bad_import_path = dir.join("bad-import.css");
+        fs::write(&bad_import_path, "@import \"does-not-exist.css\";\n")
+            .expect("write bad-import.css");
+        let (_, bad_warnings) = load_user_css_provider(&bad_import_path);
+        assert!(
+            bad_warnings
+                .iter()
+                .any(|w| w.contains("does-not-exist.css")),
+            "expected warning to mention missing file, got: {bad_warnings:?}"
+        );
+
+        // Unreadable / non-file path should also report an error cleanly.
+        let (_, dir_warnings) = load_user_css_provider(&dir);
+        assert!(
+            !dir_warnings.is_empty(),
+            "expected error warning when loading a directory as CSS"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
