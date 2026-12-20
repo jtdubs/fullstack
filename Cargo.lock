@@ -196,14 +196,14 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fullstack-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fullstack-core",
 ]
 
 [[package]]
 name = "fullstack-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "astro-float",
  "dashu-base",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "fullstack-gtk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fullstack-core",
  "gtk4",

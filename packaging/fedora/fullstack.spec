@@ -1,5 +1,5 @@
 Name:           fullstack
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        A minimal, command-driven RPN calculator with dimensional units — GUI and CLI
 
@@ -46,6 +46,9 @@ install -Dm644 docs/man/fscalc.1 %{buildroot}%{_mandir}/man1/fscalc.1
 %{_mandir}/man1/fscalc.1*
 
 %changelog
+* Sat Dec 19 2026 jtdubs <jtdubs@gmail.com> - 0.2.1-1
+- Release v0.2.1: load user style.css via load_from_path for relative @import support and lower Rust MSRV to 1.99.
+
 * Wed Dec 16 2026 jtdubs <jtdubs@gmail.com> - 0.2.0-1
 - Release v0.2.0: hybrid exact rational & 256-bit float engine, compound/glued units, blocks & macros, 1D lists & vectors, complex numbers, numerical solve/integrate, financial TVM, and mdBook documentation.
 

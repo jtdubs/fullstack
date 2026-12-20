@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- Load user `style.css` via `load_from_path` in `fullstack-gtk` so relative `@import` rules resolve
+  against the stylesheet's directory.
+
+### Changed
+
+- Lowered Rust MSRV to `1.99` and added `nix-direnv` / `mise` developer environment configuration.
+
 ## [0.2.0] - 2026-12-16
 
 ### Breaking Changes
