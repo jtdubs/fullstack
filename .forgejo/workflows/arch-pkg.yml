@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           FORGEJO_URL="http://10.42.0.30:3000"
           OWNER="jtdubs"
-          GROUP="dubs"
+          GROUP="jupiter"
           PKGNAME="fullstack"
           NEW_VERSION="${PKGVER}-1"
 
