@@ -36,9 +36,18 @@ repeatably.
    ```text
    chore(release): prepare v<version>
    ```
-5. **Post-Push CI & Asset Validation**: Never consider a release complete until GitHub Actions `CI`
-   (`ci.yml`) and `Release` (`release.yml`) both finish green and `gh release view v<version>`
-   confirms `.deb`, `.tar.gz`, `PKGBUILD`, and `SHA256SUMS` assets are attached.
+5. **Forgejo Origin → GitHub Mirror**: `origin` points to the internal Forgejo instance
+   (`git@git.dubs.zone:jtdubs/fullstack.git`), which push-mirrors branches and tags to the public
+   GitHub repository (`jtdubs/fullstack`).
+   - Always pass `--repo jtdubs/fullstack` explicitly to **every** `gh` command (since `origin` is
+     Forgejo, not GitHub).
+   - After pushing `main` and `v<version>` to `origin`, allow a brief sync delay (typically a few
+     seconds) for Forgejo's push-mirror to deliver the branch and tag to GitHub before expecting
+     GitHub Actions runs to appear.
+6. **Post-Push CI & Asset Validation**: Never consider a release complete until GitHub Actions `CI`
+   (`ci.yml`) and `Release` (`release.yml`) both finish green and
+   `gh release view v<version> --repo jtdubs/fullstack` confirms `.deb`, `.tar.gz`, `PKGBUILD`, and
+   `SHA256SUMS` assets are attached.
 
 ## Versioning Policy & SemVer Recommendation Rules
 
@@ -126,20 +135,25 @@ exists yet):
 1. Present the final `CHANGELOG.md` section, commit ID (`chore(release): prepare v<version>`), and
    exact commands to be run, and **confirm with the user before pushing** (unless explicitly
    pre-authorized in the current turn).
-2. Push `main` first (using `jj`), then create and push the annotated git tag:
+2. Push `main` first (using `jj`), then create and push the annotated git tag to `origin` (Forgejo,
+   which push-mirrors both to GitHub):
    ```bash
    jj git push --bookmark main --no-pager
    git tag -a v<version> -m "fullstack v<version>" main
    git push origin v<version>
    ```
 
-### Stage 4 — Monitor & Validate GitHub Actions
+### Stage 4 — Monitor & Validate Mirrored GitHub Actions
 
-1. Watch the triggered `CI` (`ci.yml`) and `Release` (`release.yml`) workflow runs via `gh`:
+1. Account for the brief Forgejo → GitHub push-mirror sync delay (typically 5–15 seconds), then
+   verify the mirrored `CI` (`ci.yml`) and `Release` (`release.yml`) workflow runs have appeared
+   and watch them to completion via `gh` (always passing `--repo jtdubs/fullstack`):
    ```bash
    gh run list --repo jtdubs/fullstack --limit 5
    gh run watch <run-id> --repo jtdubs/fullstack --exit-status
    ```
+   If the new `v<version>` run has not appeared yet on the first check, wait a few seconds and
+   re-run `gh run list --repo jtdubs/fullstack --limit 5`.
 2. Verify the published GitHub Release and attached artifacts:
    ```bash
    gh release view v<version> --repo jtdubs/fullstack
