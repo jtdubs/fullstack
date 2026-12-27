@@ -23,7 +23,7 @@
 
         fullstackPackage = pkgs.rustPlatform.buildRustPackage {
           pname = "fullstack";
-          version = "0.2.1";
+          version = "0.2.2";
           src = self;
 
           cargoLock = {
@@ -55,7 +55,7 @@
 
         fscalcPackage = pkgs.rustPlatform.buildRustPackage {
           pname = "fscalc";
-          version = "0.2.1";
+          version = "0.2.2";
           src = self;
 
           cargoLock = {

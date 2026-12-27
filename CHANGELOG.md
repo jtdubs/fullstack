@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Changed
+
+- Added Forgejo Actions workflows for Arch Linux package publishing and documentation deployment,
+  and updated the release workflow documentation for Forgejo-to-GitHub push mirroring.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed
