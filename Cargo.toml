@@ -20,7 +20,7 @@ dashu-base = "0.6"
 dashu-int = { version = "0.6", features = ["serde"] }
 dashu-ratio = { version = "0.6", features = ["serde"] }
 fullstack-core = { path = "crates/fullstack-core" }
-gtk4 = "0.10"
+gtk4 = "0.11"
 proptest = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
